@@ -4,7 +4,7 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](#managed-resources).
 
-This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.13.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
+This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.14.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
 
 <a id="first-cell"></a>
 
@@ -30,9 +30,11 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolch
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-**Match the CLI to the SDK.** This guide covers [v0.13.0](https://github.com/opncool/cell-sdk/releases/tag/v0.13.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
+**Match the CLI to the SDK.** This guide covers [v0.14.0](https://github.com/opncool/cell-sdk/releases/tag/v0.14.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
 
-Upgrade to v0.13.0 before using `cell resource` with a cloud Space. Older CLIs send requests to retired resource paths. Restart `cell dev` with the new CLI to use its bundled local storage service.
+**Upgrading to v0.14.0.** Update the CLI and SDK together, then restart `cell dev`. The CLI uses the current cloud login and session format. Rebuild and redeploy your Wasm with the new SDK so missing resources are handled correctly.
+
+Keep non-sensitive defaults in `cell.json` under `env` and remove the old `secrets` field. Set variables and secrets in the console. Your code can read them without declaring them in the project. A Cell value overrides a Space value, and both override the project default, even when the value is an empty string. If your application used `CELL_SECRET` or `CELL_SPACE_SECRET` as a business credential, configure a separate secret and update your code to read it.
 
 **Install a published CLI.** On Apple Silicon, x64 Linux, or WSL2 x64, start here once you have [Git, system build tools, and rustup](#platforms). The commands below select the latest release for a new project. For an existing project, use the version matching its SDK.
 
@@ -151,12 +153,12 @@ For a first deployment, check that your Space has room for another Cell and that
   umask 077
   set -eC
   cell deploy --space "${SPACE:?}" --cell my-cell my-cell.tar.gz --json > "${RECEIPTS:?}/deploy.json"
-  jq '{version: .release.version_seq, activated, public_url, mcp_url, missing_secrets}' "$RECEIPTS/deploy.json"
+  jq '{version: .release.version_seq, activated, public_url, mcp_url}' "$RECEIPTS/deploy.json"
   cell cell get --space "$SPACE" my-cell --json | jq -e '.cell | {active_version_seq, auth_mode, public_url}'
 )
 ```
 
-Check that `activated` is `true`, `missing_secrets` is empty, and the active version and base URL match the receipt. The `auth_mode` should be `private`. Confirm that `public_url` points to the intended Space and Cell before sending credentials. This first deployment creates the Cell and returns `access_secret` only once. Keep this receipt and save future deployments to separate files.
+Check that `activated` is `true` and the active version and base URL match the receipt. The `auth_mode` should be `private`. Confirm that `public_url` points to the intended Space and Cell before sending credentials. This first deployment creates the Cell and returns `access_secret` only once. Keep this receipt and save future deployments to separate files.
 
 **Test private access.** By default, anyone can discover the tools on a private Cell. Calling its handlers over HTTP or MCP without credentials should return a platform 401. The following commands check the anonymous HTTP status and then use the access secret from your first deployment receipt. The subshell clears the temporary environment variable when it exits.
 
@@ -200,7 +202,7 @@ Choose a binary for your architecture. Check the release notes for platform test
 ### Prerequisites
 
 - [Git](https://git-scm.com/downloads) fetches the kit and the SDK dependency. On Linux, install build tools and shell utilities through your distribution's package manager.
-- [rustup, Rust, and Cargo](https://www.rust-lang.org/tools/install) use `rust-toolchain.toml` to select Rust `1.99.0` and `wasm32-wasip2`. Host-side macros and tests need the build tools listed above.
+- [rustup, Rust, and Cargo](https://www.rust-lang.org/tools/install) use `rust-toolchain.toml` to select Rust `1.100.0` and `wasm32-wasip2`. Host-side macros and tests need the build tools listed above.
 - On macOS, Linux, and WSL2, the wrapper uses a POSIX shell, `curl`, `tar`, and either `shasum` or `sha256sum`. Install Make for `make setup`.
 - On native Windows, use Windows PowerShell 5.1 or PowerShell 7 with the system .NET libraries. Make and Bash are optional. Use `curl.exe` for HTTP requests in the terminal.
 - The initial downloads require access to GitHub and GitHub Releases, Rust distribution servers, and the Cargo registry. To work offline, have the matching CLI, toolchain, and dependencies cached locally.
@@ -345,7 +347,7 @@ Add `rust-toolchain.toml` to your project.
 
 ```toml
 [toolchain]
-channel = "1.99.0"
+channel = "1.100.0"
 targets = ["wasm32-wasip2"]
 ```
 
@@ -515,7 +517,7 @@ The runtime switches code, configuration, and descriptions together. Editing the
 
 Configure a project in `cell.json` next to `Cargo.toml`. This file is optional. An empty object `{}` selects all defaults. Check `schema/cell.schema.json` in the kit or run `cell schema` for the full JSON Schema.
 
-Read managed [Variables and Secrets](#config-by-key) by key. You can use them without repeating their names in the project. `env` and `secrets` declarations filter local file and process inputs.
+Read managed [Variables and Secrets](#config-by-key) by key. You can use them without repeating their names in the project. Use `env` for non-sensitive defaults and validate required inputs in the handler.
 
 | Field | Behavior and defaults |
 | --- | --- |
@@ -523,13 +525,12 @@ Read managed [Variables and Secrets](#config-by-key) by key. You can use them wi
 | `auth` | Defaults to `private`. Set `public` to allow anonymous calls. |
 | `cors` | Defaults to `false`. Set `true` or provide an object listing allowed origins, methods, and headers. |
 | `env` | Non-sensitive environment variables and their string defaults. |
-| `secrets` | Array of required secret names. Omit their values. |
 | `limits` | Optional request resource limits. |
 | `execution` | Defaults to `{"mode":"ephemeral"}`. Trusted services with long-running I/O can use `shared`. |
 | `self_description` | Defaults to `{"hidden":false}`. Set `hidden` to `true` to return 404 on the reserved description paths. |
 | `$schema` | Optional schema reference for editors. |
 
-Local Cell and Space names use 1 to 128 characters from `[A-Za-z0-9._-]`. The names `.` and `..` are invalid. Validation rejects unknown fields, invalid variable names, duplicate secret names, and overlap between `env` and `secrets`. Errors identify the field while keeping secret values private.
+Local Cell and Space names use 1 to 128 characters from `[A-Za-z0-9._-]`. The names `.` and `..` are invalid. Validation rejects unknown fields and invalid variable names. Errors identify the field while keeping secret values private.
 
 This example configures a public Cell with CORS and an upstream service.
 
@@ -546,12 +547,11 @@ This example configures a public Cell with CORS and an upstream service.
   "env": {
     "GREETING": "hello",
     "UPSTREAM_BASE_URL": "https://api.example.com"
-  },
-  "secrets": ["UPSTREAM_API_TOKEN"]
+  }
 }
 ```
 
-Supply a nonempty value for every declared secret in the local environment before starting `dev`. `pack` only includes the names and needs no secret values. The example domain and variables above are placeholders. The greeting service works without them.
+Use the console or CLI to set the upstream credential separately. `pack` includes the project defaults, so keep them public. The example domain and variables above are placeholders. The greeting service works without them.
 
 <a id="environment"></a>
 
@@ -559,18 +559,11 @@ Supply a nonempty value for every declared secret in the local environment befor
 
 Inside a request, read the instance's environment with `cell_sdk::config::get`, `cell_sdk::config::require`, or `std::env::var`. `cell dev` selects inputs for the project and keeps the rest of the host environment private.
 
-- If both `env` and `secrets` are empty, use [`cell resource config apply`](#resources-live) or explicitly import a private file with `cell dev --env-file .env`. The file import skips reserved platform variables such as `CELL_` keys. Undeclared variables are only imported when you select a file explicitly.
-- If either field contains declarations, the CLI reads only the declared names from files and the process environment. The environment file overrides defaults from `cell.json`, then the CLI's process environment overrides the file. For example, a declared `GREETING` set in your terminal takes precedence over `GREETING=hello locally` in the file.
+- For local development, the CLI resolves each `env` key from the process environment, the project’s `.env` file, then its string default. An explicit `cell dev --env-file .env` also imports business keys outside `env`. Use a dedicated file containing only values intended for the application.
+- Use [`cell resource config apply`](#resources-live) locally or the console and CLI for a hosted Space. Configure each environment separately. A request sees one complete snapshot. A Cell override takes precedence over the shared Space value, followed by the project value and the fallback supplied to `get`. An empty string overrides inherited values. Delete an entry to restore inheritance.
+- Variable names must match `[A-Za-z_][A-Za-z0-9_]*`. Reserve `CELL_` for platform use. Local input filtering also excludes platform service credentials. The host supplies the non-sensitive `CELL_SPACE` name. Only the host checks Cell and Space access credentials. Neither `CELL_SECRET` nor `CELL_SPACE_SECRET` is available through the SDK or environment. Configure a separate business credential for upstream services.
 
-The host then merges managed configuration. Shared Space settings override earlier values with the same key, and Cell-specific settings take highest priority. Configure local and cloud environments separately.
-
-Variable names must match `[A-Za-z_][A-Za-z0-9_]*`. The runtime reserves the `CELL_` prefix. The only name under that prefix you can declare in `env` or `secrets` is `CELL_SPACE_SECRET`.
-
-If your handler needs Space-level access, include `CELL_SPACE_SECRET` in `secrets` and supply its value through the local environment or private deployment settings.
-This credential grants access to the Space and is injected only when declared.
-The runtime also supplies `CELL_SPACE` and, when the Cell has an access secret, `CELL_SECRET`. Keep these values out of responses and logs.
-
-`cell dev` adds `/.env` and `/.cell/` to the project's `.gitignore`. Keep `.env`, service credentials, and private curl configuration out of source control. Keep secrets out of packages, error responses, and logs. The CLI manages local invocation credentials separately from your application's `secrets`.
+`cell dev` adds `/.env` and `/.cell/` to the project's `.gitignore`. Keep `.env`, service credentials, and private curl configuration out of source control. Keep secrets out of packages, error responses, and logs. The CLI manages local invocation credentials separately.
 
 ### Execution modes and limits
 
@@ -646,7 +639,7 @@ Cell adds the compute units used by an invocation to the CPU budget counter for 
 
 Run `cell me` to check the signed-in account's usage across the Spaces it owns. For exact values, use `cell me --json`.
 
-- The `usage.egress_bytes` total for `usage.month_utc` already includes `usage.reserved_bytes`. Compare that total with `quotas.monthly_egress_bytes`. The monthly breakdown includes `response_bytes`, `outbound_bytes` and `requests`.
+- The `usage.egress_bytes` total for `usage.month_utc` already includes `usage.reserved_bytes`. Compare that total with `quotas.monthly_egress_bytes`. The monthly breakdown includes `response_bytes`, `outbound_bytes` and `requests`. Small requests share a prepaid allowance for up to two seconds. Their totals appear after the window closes and its last request finishes. A temporary outage can delay settlement.
 - The monthly compute total covers invocations admitted that month. The CPU rate limit uses only the current minute's settlements.
 - Compare `usage.active_large_transfers` with `quotas.max_large_transfers`. Transfers still active at the start of a new month keep their slots.
 
@@ -709,7 +702,7 @@ The default `.env` is optional. An explicitly selected environment file must exi
 
 Set `CELL_ACCESS_SECRET` for authenticated remote `invoke` calls.
 
-`pack` writes `.cell/artifacts/<name>.tar.gz` under the project directory by default. It includes `cell.json`, `module.wasm`, and the full public `_cell/` directory. It records secret names without reading or bundling local secret values. Packaging runs independently of the current `dev` session and uses existing descriptions without calling a model. A directory named after the skill's front matter is only used for a separate installable skill export.
+`pack` writes `.cell/artifacts/<name>.tar.gz` under the project directory by default. It includes `cell.json`, `module.wasm`, and the full public `_cell/` directory. Keep business credentials in managed settings or a private development file. Packaging runs independently of the current `dev` session and uses existing descriptions without calling a model. A directory named after the skill's front matter is only used for a separate installable skill export.
 
 <a id="invoke-checks"></a>
 
@@ -728,11 +721,11 @@ On a first build failure, `dev --json` reports `build_failed` with `previous_gen
 
 | Error | Meaning |
 | --- | --- |
-| `dev_not_running` | No session is running. |
-| `dev_starting` | The session is still starting. |
-| `dev_start_failed` | Startup failed while waiting. |
-| `dev_ready_timeout` | The session failed to become ready in time. |
-| `dev_session_stale` | The session is stale. |
+| `DEV_NOT_RUNNING` | No session is running. |
+| `DEV_STARTING` | The session is still starting. |
+| `DEV_START_FAILED` | Startup failed while waiting. |
+| `DEV_READY_TIMEOUT` | The session failed to become ready in time. |
+| `DEV_SESSION_STALE` | The session is stale. |
 
 In `invoke --json`, `status` is the outer HTTP status, `business_status` is the handler's status or `null` if no valid handler response arrived, and `ok` records whether the command succeeded. In the example, `status` is 200, `business_status` is 401, and `mcp.is_error` is `true`. The expected status matches, so `ok` is `true` and the exit code is 0. A handler response of 200 would fail this assertion.
 
@@ -743,7 +736,7 @@ In `invoke --json`, `status` is the outer HTTP status, `business_status` is the 
 
 ## Add user sign-in to a Cell
 
-Version 0.13.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
+Version 0.14.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
 
 ```sh
 cell pack --manifest-dir examples/folio --output folio.tar.gz
@@ -964,11 +957,11 @@ Review the account ID and consequences, then confirm in the console or run `cell
 
 For a first deployment, private storage of receipts and a live test, see [Your first Cell](#first-cell). Before updating a service, run `cell cell get --space "$SPACE" my-cell` with your Cell name and verify the target, access mode and active version.
 
-`cell deploy` streams the `.tar.gz` produced by `cell pack`, creates an immutable release and activates it by default. The result includes the version, service URL, MCP endpoint and `missing_secrets`. Use `--no-activate` to upload and validate without switching traffic, `--idempotency-key` to identify retries of the same deployment, and `--source-meta` for JSON metadata free of secrets.
+`cell deploy` streams the `.tar.gz` produced by `cell pack`, creates an immutable release and activates it by default. The result includes the version, service URL and MCP endpoint. Use `--no-activate` to upload and validate without switching traffic, `--idempotency-key` to identify retries of the same deployment, and `--source-meta` for JSON metadata free of secrets.
 
-At deployment, Cell checks names declared in the artifact's `secrets` against shared Space settings and Cell overrides. `missing_secrets` reports names missing at that point. Empty strings count as configured. Validate nonempty values in your application. The platform handles `CELL_SPACE_SECRET` separately. For new projects using managed configuration, you can omit duplicate declarations in the artifact. Run `cell cell get` to check the active version again after configuration changes, then send a real request. If the check is unavailable, deployment stops before assigning a version with `503 CONFIG_CHECK_UNAVAILABLE`.
+Deployments are independent of managed settings. Add or rotate a Variable or Secret after deployment and verify it with a real request after the snapshot refresh. The handler validates missing or empty inputs. No new build or deployment is required.
 
-Use lowercase, DNS-safe names for Spaces and Cells. Check your permissions and available quota. Creation and explicit rotation reveal the access secret only once. Private Cells, the default, require `X-Cell-Access-Secret` for service calls. Public descriptions and MCP discovery allow anonymous access. Tool execution enforces service authentication. Keep the saved credential for an existing Cell. Rotation invalidates the old credential. Rotate a Space credential with `cell secret rotate --space "$SPACE"` and update callers.
+Use lowercase, DNS-safe names for Spaces and Cells. Check your permissions and available quota. Creation and explicit rotation reveal the access secret only once. Private Cells, the default, require `X-Cell-Access-Secret` for service calls. Public descriptions and MCP discovery allow anonymous access. Tool execution enforces service authentication. Keep the saved credential for an existing Cell. After rotation, allow up to five seconds for service replicas to refresh their authorization data. Verify that callers use the new credential and that the old one fails. Rotate a Space credential with `cell secret rotate --space "$SPACE"` and update callers.
 
 To reserve a name or set secrets before deployment, create the Cell before the [first deployment](#first-cell). Read `.access_secret` from `cell-create.json` in this case. The deployment receipt won't include it. If the name is taken, choose another and verify that creation succeeded before continuing.
 
@@ -979,7 +972,7 @@ cell cell create --space "$SPACE" my-cell --json > "$RECEIPTS/cell-create.json"
 printf '%s' "$API_KEY" | cell env set --space "$SPACE" --cell my-cell API_KEY --value-stdin
 ```
 
-Supply `API_KEY` through your process's secret source. Omit `--cell` for a shared Space setting. A Cell-specific value takes precedence. `env list` shows metadata only. `--public` marks a regular setting, still encrypted at rest. You can rotate secrets independently of deploying code.
+Supply `API_KEY` through your process's secret source. Omit `--cell` for a shared Space setting. A Cell-specific value takes precedence. `env list` hides secret values. Use `--public` for a regular setting and `--change-kind` with a replacement value to change the classification. For an explicit version check, pass the observed version unchanged with `--expected-version`. Use zero only for creation. When omitted, the CLI reads the current version before writing.
 
 <a id="cloud-commands"></a>
 
@@ -993,7 +986,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.13.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.14.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"
@@ -1043,7 +1036,7 @@ After deployment, test HTTP behavior, `/_cell/openapi.json`, `/_cell/skill.zip` 
 - Reserve `/_cell` and its subtree for the platform's [service description](#self-description).
 - Keep user data, secrets and request state local to each request. Read settings and credentials per request to keep both execution modes consistent. Avoid mutable global state shared across requests.
 - Use the SDK's asynchronous outbound and timer APIs. Native thread and socket libraries can't run directly on this Wasm target. Blocking sleeps and futures with no way to wake up can stall the handler.
-- Public outbound HTTP and HTTPS are allowed by default. Loopback, private networks and cloud metadata endpoints are restricted. Set upstream timeouts and handle failures. Opt in to loopback access for local mocks when needed.
+- Public outbound HTTP and HTTPS are allowed by default. Loopback, private networks and cloud metadata endpoints are restricted. The HTTP SDK reports blocked destinations as `DESTINATION_PROHIBITED`. Set upstream timeouts and handle failures. Opt in to loopback access for local mocks when needed.
 - The platform checks and strips `X-Cell-Access-Secret` before invoking your handler. Space and Cell names identify the route, not the caller. Return application errors with your own HTTP status and body. The platform reserves `x-cell-error` and `x-cell-stream`.
 
 The default `json` and `p3` SDK features provide asynchronous handlers in `ephemeral` and `shared` modes. The Rust target name `wasm32-wasip2` doesn't select the SDK's `p2` feature. For standard WASI 0.2, set `default-features = false, features = ["json", "p2"]`, use synchronous handler and outbound signatures, and select `ephemeral`. Choose only one of `p2` and `p3`.
@@ -1131,7 +1124,7 @@ curl --config "$CURL_CONFIG" --fail --get "$CELL_BASE/download" \
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.13.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
+`v0.14.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
@@ -1339,7 +1332,7 @@ Management data routes start with `/_cell/resources` locally and `/spaces/{space
 - POST `read_stream` with JSON to receive raw bytes.
 - PUT `write_stream` with query parameters and a raw byte body. JSON CLI commands don't forward binary streams.
 
-For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 404 can indicate a missing resource. A 409 signals a conflict and a 412 signals a version mismatch. If you receive `outcome_unknown`, check the original result.
+For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 404 can indicate a missing resource. A 409 signals a conflict and a 412 signals a version mismatch. If you receive `OUTCOME_UNKNOWN`, check the original result.
 
 | Task | Guide |
 | --- | --- |
@@ -1355,7 +1348,7 @@ For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 
 Use separate Spaces for mutually untrusted code. Use User data scope for private application accounts and Workspace data scope for teams. The host determines the Space independently of request parameters. The application must still authorize each user to access an order or download an invoice.
 
 ```rust
-// Pseudocode. See the working example above for v0.13.0 signatures.
+// Pseudocode. See the working example above for v0.14.0 signatures.
 use cell_sdk::{config, kv, tables, documents, files};
 
 let state = kv::standard();
@@ -1425,7 +1418,7 @@ A Cell can override a shared `PAYMENT_URL`. The host merges only that Cell's ent
 
 To rotate a shared `PAYMENT_URL` together with a Cell-specific `PAYMENT_TOKEN`, update both sources in one batch. After the switch, new requests use both new values and in-flight requests keep both old values.
 
-The host reports refresh failures. It can reuse the last complete snapshot only during a transient failure while the Space, target and configuration sources remain valid. The deadline for emergency revocation and retirement of old secrets is unspecified. Cell handles storage encryption, key wrapping and platform access credentials. If your application needs end-to-end encryption, define its requirements separately and use established encryption libraries.
+Hosted replicas cache complete snapshots for two seconds. A failed refresh blocks execution until a complete snapshot is available. Cell handles storage encryption, key wrapping and platform access credentials. If your application needs end-to-end encryption, define its requirements separately and use established encryption libraries.
 
 When `WELCOME_BANNER` is missing, the example returns `Welcome`. Saving an empty string returns an empty string. Deleting a Cell override reveals the shared value if available. With no inherited value, `get` uses its default and `require` reports a missing key. Never save a masked secret placeholder as its value. Local and cloud settings follow the same rules. See the [configuration walkthrough](#config-local-cloud-example).
 
@@ -1482,7 +1475,7 @@ Use Tables for structured data with uniqueness or relationship constraints. Reus
 
 #### Declare table names and constraints in Rust
 
-Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.13.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
+Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.14.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
 
 Each index, primary key or unique key can contain **one to four fields**, compared in declaration order. The table itself can have more fields. An empty or five-column key fails creation or migration and leaves an existing definition in effect.
 
@@ -2102,7 +2095,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.13.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.14.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 
@@ -2186,7 +2179,7 @@ The host supplies local or deployed resources to the same `cell_sdk` calls. You 
 | Capacity KV and Files | Cell uses local directories. Capacity KV checks individual key expiry to the second and lists candidates. Files supports publication and recovery. |
 | Cell API | The local development session can access the same resources without invoking the Wasm application. |
 
-For a project without `env` or `secrets` declarations, prepare a dedicated `.env` file and select it with `--env-file .env`.
+For local keys outside `env`, prepare a dedicated `.env` file and select it with `--env-file .env`.
 
 ```text
 # Example for a fresh development project.
@@ -2251,7 +2244,7 @@ if let Some(entry) = state.get_entry::<Job>("jobs/42").await? {
 
 In the public kit, inspect `crates/cell-sdk/src/config.rs`, `crates/cell-sdk/src/resources.rs` and `crates/cell-sdk/wit/resources.wit`. Compare the [checkout example](#resources-live) with your release's types, model declarations and arguments. Use the pseudocode to identify application constraints, then compile and send real requests against the available interfaces.
 
-Read configuration strings with `config::get(key, default)` or `config::require(key)`. Treat missing keys and empty strings separately. Parse numbers, booleans and JSON in application code without duplicating key lists in `env` and `secrets`. Follow each data resource's own rules for null and missing values.
+Read configuration strings with `config::get(key, default)` or `config::require(key)`. Treat missing keys and empty strings separately. Parse numbers, booleans and JSON in application code without duplicating key lists in `cell.json`. Follow each data resource's own rules for null and missing values.
 
 Identify the source of truth, unique keys, references, sort order and transaction scope. Translate the examples into tests for successful requests, conflicts and recovery from unknown outcomes. Use the same scenarios across SDK or WIT calls and Cell API tools. Where relevant, test these cases:
 

@@ -158,12 +158,12 @@ pub enum HttpError {
 impl HttpError {
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::InvalidUrl(_) => "invalid_url",
-            Self::InvalidRequest(_) => "invalid_request",
-            Self::DestinationProhibited(_) => "destination_prohibited",
-            Self::Timeout(_) => "timeout",
-            Self::Network(_) => "network",
-            Self::UnsupportedTarget => "unsupported_target",
+            Self::InvalidUrl(_) => "INVALID_URL",
+            Self::InvalidRequest(_) => "INVALID_REQUEST",
+            Self::DestinationProhibited(_) => "DESTINATION_PROHIBITED",
+            Self::Timeout(_) => "TIMEOUT",
+            Self::Network(_) => "NETWORK",
+            Self::UnsupportedTarget => "UNSUPPORTED_TARGET",
         }
     }
 }

@@ -45,6 +45,10 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
 impl Error {
+    fn is_missing(&self) -> bool {
+        self.status == 404 && self.name == "NOT_FOUND"
+    }
+
     fn local(name: &str) -> Self {
         Self {
             name: name.into(),
@@ -56,16 +60,16 @@ impl Error {
     }
 }
 fn decode<T: DeserializeOwned>(v: Value) -> Result<T> {
-    serde_json::from_value(v).map_err(|_| Error::local("invalid_resource_response"))
+    serde_json::from_value(v).map_err(|_| Error::local("INVALID_RESOURCE_RESPONSE"))
 }
 #[cfg(target_arch = "wasm32")]
 fn unpack(reply: bindings::cell::platform::resources::Reply) -> Result<Value> {
     if (200..300).contains(&reply.status) {
         return serde_json::from_str(&reply.json)
-            .map_err(|_| Error::local("invalid_resource_response"));
+            .map_err(|_| Error::local("INVALID_RESOURCE_RESPONSE"));
     }
     let mut error = serde_json::from_str::<Error>(&reply.json)
-        .unwrap_or_else(|_| Error::local("invalid_resource_response"));
+        .unwrap_or_else(|_| Error::local("INVALID_RESOURCE_RESPONSE"));
     error.status = reply.status;
     error.request_id = reply.request_id;
     Err(error)
@@ -81,7 +85,7 @@ pub async fn call(target: Model, action: &str, body: &Value) -> Result<Value> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = (target, action, body);
-        Err(Error::local("missing_component_host"))
+        Err(Error::local("MISSING_COMPONENT_HOST"))
     }
 }
 
@@ -154,7 +158,7 @@ pub fn user() -> Result<User> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        Err(Error::local("missing_component_host"))
+        Err(Error::local("MISSING_COMPONENT_HOST"))
     }
 }
 impl User {
@@ -181,7 +185,7 @@ pub fn workspace() -> Result<Workspace> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        Err(Error::local("missing_component_host"))
+        Err(Error::local("MISSING_COMPONENT_HOST"))
     }
 }
 impl Workspace {
@@ -205,7 +209,7 @@ impl Kv {
     pub async fn get_entry<T: DeserializeOwned>(self, key: &str) -> Result<Option<Entry<T>>> {
         match self.0.call(Model::Kv, "get", json!({"key":key})).await {
             Ok(v) => decode(v).map(Some),
-            Err(e) if e.status == 404 && e.name == "not_found" => Ok(None),
+            Err(e) if e.is_missing() => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -222,9 +226,9 @@ impl Kv {
         options: SetOptions<'_>,
     ) -> Result<Value> {
         let mut input =
-            serde_json::to_value(options).map_err(|_| Error::local("invalid_options"))?;
+            serde_json::to_value(options).map_err(|_| Error::local("INVALID_OPTIONS"))?;
         input["key"] = Value::String(key.into());
-        input["value"] = serde_json::to_value(value).map_err(|_| Error::local("encoding_error"))?;
+        input["value"] = serde_json::to_value(value).map_err(|_| Error::local("ENCODING_ERROR"))?;
         self.0.call(Model::Kv, "set", input).await
     }
     pub async fn incr(self, key: &str, delta: i64) -> Result<Value> {
@@ -272,7 +276,7 @@ impl Handle {
     pub async fn call(&self, action: &str, mut args: Value) -> Result<Value> {
         let args = args
             .as_object_mut()
-            .ok_or_else(|| Error::local("invalid_request"))?;
+            .ok_or_else(|| Error::local("INVALID_REQUEST"))?;
         args.remove("name");
         args.remove("collection_id");
         args.remove("table_id");
@@ -284,7 +288,7 @@ impl Handle {
             Model::Documents => {
                 args.insert("collection_id".into(), self.id.clone().into());
             }
-            _ => return Err(Error::local("invalid_model")),
+            _ => return Err(Error::local("INVALID_MODEL")),
         }
         call(self.model, action, &Value::Object(std::mem::take(args))).await
     }
@@ -304,7 +308,7 @@ pub async fn open(model: Model, name: &str, create: Option<&Value>) -> Result<Ha
     let field = match model {
         Model::Tables => "table_id",
         Model::Documents => "collection_id",
-        _ => return Err(Error::local("invalid_model")),
+        _ => return Err(Error::local("INVALID_MODEL")),
     };
     let mut args = json!({"name":name});
     let action = if let Some(schema) = create {
@@ -375,7 +379,7 @@ pub struct Writer {
 fn stream_error(reply: bindings::cell::platform::resources::Reply) -> Error {
     unpack(reply)
         .err()
-        .unwrap_or_else(|| Error::local("invalid_resource_response"))
+        .unwrap_or_else(|| Error::local("INVALID_RESOURCE_RESPONSE"))
 }
 impl Reader {
     pub async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>> {
@@ -385,7 +389,7 @@ impl Reader {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            Err(Error::local("missing_component_host"))
+            Err(Error::local("MISSING_COMPONENT_HOST"))
         }
     }
 }
@@ -404,7 +408,7 @@ impl Writer {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = bytes;
-            Err(Error::local("missing_component_host"))
+            Err(Error::local("MISSING_COMPONENT_HOST"))
         }
     }
     pub async fn finish(self) -> Result<Value> {
@@ -414,7 +418,7 @@ impl Writer {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            Err(Error::local("missing_component_host"))
+            Err(Error::local("MISSING_COMPONENT_HOST"))
         }
     }
 }
@@ -430,7 +434,7 @@ pub async fn read_stream(model: Model, options: Value) -> Result<Reader> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = (model, options);
-        Err(Error::local("missing_component_host"))
+        Err(Error::local("MISSING_COMPONENT_HOST"))
     }
 }
 pub async fn write_stream(model: Model, options: Value) -> Result<Writer> {
@@ -445,7 +449,7 @@ pub async fn write_stream(model: Model, options: Value) -> Result<Writer> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = (model, options);
-        Err(Error::local("missing_component_host"))
+        Err(Error::local("MISSING_COMPONENT_HOST"))
     }
 }
 
@@ -478,10 +482,10 @@ impl Capacity {
             Ok(v) => decode(
                 v.get("value")
                     .cloned()
-                    .ok_or_else(|| Error::local("invalid_resource_response"))?,
+                    .ok_or_else(|| Error::local("INVALID_RESOURCE_RESPONSE"))?,
             )
             .map(Some),
-            Err(e) if e.status == 404 && e.name == "not_found" => Ok(None),
+            Err(e) if e.is_missing() => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -492,7 +496,7 @@ impl Capacity {
         ttl_seconds: Option<u64>,
     ) -> Result<Value> {
         let mut args = json!({"key":key});
-        args["value"] = serde_json::to_value(value).map_err(|_| Error::local("encoding_error"))?;
+        args["value"] = serde_json::to_value(value).map_err(|_| Error::local("ENCODING_ERROR"))?;
         if let Some(ttl) = ttl_seconds {
             args["ttl_seconds"] = ttl.into();
         }
@@ -615,7 +619,7 @@ impl Handle {
         let body = match self.model {
             Model::Tables => json!({"values":value}),
             Model::Documents => json!({"value":value}),
-            _ => return Err(Error::local("invalid_model")),
+            _ => return Err(Error::local("INVALID_MODEL")),
         };
         self.call("insert", body).await
     }
@@ -628,7 +632,7 @@ impl Handle {
         let body = match self.model {
             Model::Tables => json!({"id":id,"changes":changes}),
             Model::Documents => json!({"id":id,"patch":changes}),
-            _ => return Err(Error::local("invalid_model")),
+            _ => return Err(Error::local("INVALID_MODEL")),
         };
         self.call("update", conditional(body, if_version)).await
     }
@@ -657,7 +661,7 @@ impl Handle {
             "collection_id"
         };
         if plan[key] != self.id || plan["expected_version"] != self.view {
-            return Err(Error::local("invalid_plan_identity"));
+            return Err(Error::local("INVALID_PLAN_IDENTITY"));
         }
         self.call("apply", plan).await
     }
@@ -687,7 +691,7 @@ impl<'a, T: TableModel> Ref<'a, T> {
         let id = row["id"]
             .as_str()
             .filter(|s| !s.is_empty() && row["values"].is_object() && row["version"].is_string())
-            .ok_or_else(|| Error::local("invalid_table_record"))?;
+            .ok_or_else(|| Error::local("INVALID_TABLE_RECORD"))?;
         Ok(Self {
             id,
             model: std::marker::PhantomData,
@@ -716,6 +720,20 @@ pub async fn open_table<T: TableModel>() -> Result<Handle> {
 #[cfg(test)]
 mod scope_tests {
     use super::*;
+
+    #[test]
+    fn optional_reads_only_hide_resource_absence() {
+        let mut error = Error::local("NOT_FOUND");
+        assert!(!error.is_missing());
+        error.status = 404;
+        assert!(error.is_missing());
+        error.name = "MISSING_COMPONENT_HOST".into();
+        assert!(!error.is_missing());
+        assert_eq!(
+            decode::<DataScope>(json!("unknown")).unwrap_err().name,
+            "INVALID_RESOURCE_RESPONSE"
+        );
+    }
 
     #[test]
     fn binary_and_json_operations_share_the_same_selector() {

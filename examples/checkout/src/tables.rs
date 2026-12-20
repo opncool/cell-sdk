@@ -129,7 +129,7 @@ fn changes() -> Value {
 
 async fn plan() -> Result<Value> {
     let table = match resources::open(Model::Tables, TASKS, None).await {
-        Err(error) if error.status == 404 && error.name == "not_found" => {
+        Err(error) if error.status == 404 && error.name == "NOT_FOUND" => {
             let schema = json!({"primary":["id"],"fields":{"id":{"type":"integer"},"title":{"type":"string"}}});
             resources::open(Model::Tables, TASKS, Some(&schema)).await?
         }
@@ -143,7 +143,7 @@ async fn plan() -> Result<Value> {
         );
     }
     match table.call("get", json!({"key":{"id":1}})).await {
-        Err(error) if error.status == 404 && error.name == "not_found" => {
+        Err(error) if error.status == 404 && error.name == "NOT_FOUND" => {
             table.insert(json!({"id":1,"title":"Ship order"})).await?;
         }
         result => {

@@ -81,17 +81,8 @@
         "type": "string",
         "pattern": "^[^\\u0000]*$"
       },
-      "description": "Non-sensitive environment defaults. A name must not also appear in secrets.",
+      "description": "Non-sensitive string defaults. Managed Variables and Secrets may also use keys without defaults.",
       "default": {}
-    },
-    "secrets": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/environmentName"
-      },
-      "uniqueItems": true,
-      "description": "Required secret variable names. Values are supplied locally and are never included in a code artifact.",
-      "default": []
     },
     "limits": {
       "type": "object",
@@ -187,7 +178,7 @@
   "$defs": {
     "environmentName": {
       "type": "string",
-      "pattern": "^(?:CELL_SPACE_SECRET|(?!CELL_)[A-Za-z_][A-Za-z0-9_]*)$"
+      "pattern": "^(?!CELL_)[A-Za-z_][A-Za-z0-9_]*$"
     }
   }
 }

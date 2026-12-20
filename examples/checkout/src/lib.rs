@@ -91,7 +91,7 @@ async fn stream_roundtrip() -> resources::Result<Value> {
 fn invalid() -> resources::Error {
     resources::Error {
         status: 400,
-        name: "invalid_request".into(),
+        name: "INVALID_REQUEST".into(),
         message: "Invalid checkout example input".into(),
         data: Value::Null,
         request_id: String::new(),
