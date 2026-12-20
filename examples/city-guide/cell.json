@@ -1,4 +1,5 @@
 {
+  "shared_safe": true,
   "limits": {
     "cpu_ms": 500,
     "wall_ms": 15000

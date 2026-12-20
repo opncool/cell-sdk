@@ -1,11 +1,7 @@
 //! Concurrent outbound HTTP fan-out & proxy example using WASI 0.3 (`p3`) async.
 //!
-//! # Statelessness Audit (`ephemeral` & `shared` Safe)
-//!
-//! Contains **ZERO** request-scoped global or `static` mutable state. Reads proxy configuration
-//! per request from `std::env::var` and executes concurrent outbound fan-outs natively via
-//! `cell_sdk::http::send_all(...).await`, so the exact same `.wasm` can switch between
-//! `ephemeral` and `shared` modes purely via `cell.json`.
+//! This P3 handler keeps state local to each request. With `shared_safe: true`
+//! the runtime can serve concurrent requests from one instance.
 
 use cell_sdk::http::{self, OutboundRequest};
 use cell_sdk::{Request, Response};

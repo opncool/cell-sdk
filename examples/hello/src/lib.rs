@@ -1,10 +1,7 @@
 //! Minimal WASI 0.3 (`p3`) async hello/echo cell.
 //!
-//! # Statelessness Audit (`ephemeral` & `shared` Safe)
-//!
-//! Contains **ZERO** request-scoped global or `static` mutable state. Reads only the inbound
-//! [`Request`] and per-request `std::env::var`, so the exact same compiled `.wasm` can switch
-//! between `ephemeral` and `shared` execution modes purely via `cell.json`.
+//! This P3 handler keeps state local to each request. With `shared_safe: true`
+//! the runtime can serve concurrent requests from one instance.
 
 use std::collections::BTreeMap;
 

@@ -21,9 +21,12 @@
 //!
 //! # Stateless Coding Contract (`ephemeral` & `shared` Modes)
 //!
-//! The same compiled `.wasm` artifact can run in either `ephemeral` (fresh instance per
-//! request) or `shared` (concurrent requests sharing an instance) using `execution.mode` in `cell.json`
-//! without recompiling.
+//! For new Cells use the default async P3 handler and declare `"shared_safe": true`
+//! in `cell.json`. The runtime starts with fresh instances and may share one instance
+//! across concurrent requests during slow outbound I/O or high concurrency.
+//! When the field is absent or false, review existing code and refactor to isolate
+//! request state before enabling sharing. Keep it false and document why if the
+//! component requires P2 or cannot safely share. Avoid holding locks across `.await`.
 //!
 //! To ensure zero cross-request leakage and safe mode switching:
 //! - **NEVER** store request-scoped, user-scoped, or secret data in global `static` variables,

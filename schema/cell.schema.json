@@ -127,38 +127,10 @@
       },
       "default": {}
     },
-    "execution": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "mode": {
-          "type": "string",
-          "enum": [
-            "ephemeral",
-            "shared"
-          ],
-          "default": "ephemeral"
-        },
-        "max_concurrent_per_instance": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1024,
-          "description": "Maximum simultaneous requests per shared instance."
-        },
-        "max_requests_per_instance": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000000,
-          "description": "Maximum requests served before replacing a shared instance."
-        },
-        "instance_idle_ttl_ms": {
-          "type": "integer",
-          "minimum": 100,
-          "maximum": 3600000,
-          "description": "Idle time in milliseconds before releasing a shared instance."
-        }
-      },
-      "default": {}
+    "shared_safe": {
+      "type": "boolean",
+      "default": false,
+      "description": "The handler is stateless and safe for concurrent requests in one instance. Only P3 components can share instances."
     },
     "self_description": {
       "type": "object",

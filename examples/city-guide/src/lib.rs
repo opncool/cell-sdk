@@ -1,12 +1,7 @@
 //! Multi-upstream live city guide example using WASI 0.3 (`p3`) async.
 //!
-//! # Statelessness Audit (`ephemeral` & `shared` Safe)
-//!
-//! This cell contains **ZERO** request-scoped global or `static` mutable state (`OnceLock`,
-//! `Mutex`, `Atomic*`, or `thread_local!`). All runtime configuration is read per request from
-//! `std::env::var` and the inbound [`Request`], so the exact same compiled `.wasm` binary can
-//! switch between `execution.mode = "ephemeral"` and `execution.mode = "shared"` purely via
-//! `cell.json` through the local development command.
+//! This P3 handler keeps state local to each request. With `shared_safe: true`
+//! the runtime can serve concurrent requests from one instance.
 //!
 //! # Live Multi-Upstream Async Pipeline (Zero API Keys Required)
 //!

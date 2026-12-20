@@ -2,7 +2,7 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](#managed-resources).
 
-This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.14.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
+This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.15.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
 
 <a id="first-cell"></a>
 
@@ -28,9 +28,9 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolch
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-**Match the CLI to the SDK.** This guide covers [v0.14.0](https://github.com/opncool/cell-sdk/releases/tag/v0.14.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
+**Match the CLI to the SDK.** This guide covers [v0.15.0](https://github.com/opncool/cell-sdk/releases/tag/v0.15.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
 
-**Upgrading to v0.14.0.** Update the CLI and SDK together, then restart `cell dev`. The CLI uses the current cloud login and session format. Rebuild and redeploy your Wasm with the new SDK so missing resources are handled correctly.
+**Upgrading to v0.15.0.** Update the CLI and SDK together and restart `cell dev`. Remove the old `execution` field from `cell.json`. Existing projects can omit `shared_safe` for a fresh instance per request. Before enabling [safe instance sharing](#shared-safe), check that overlapping requests keep their state separate. Rebuild, test and redeploy your Wasm.
 
 Keep non-sensitive defaults in `cell.json` under `env` and remove the old `secrets` field. Set variables and secrets in the console. Your code can read them without declaring them in the project. A Cell value overrides a Space value, and both override the project default, even when the value is an empty string. If your application used `CELL_SECRET` or `CELL_SPACE_SECRET` as a business credential, configure a separate secret and update your code to read it.
 
@@ -524,7 +524,7 @@ Read managed [Variables and Secrets](#config-by-key) by key. You can use them wi
 | `cors` | Defaults to `false`. Set `true` or provide an object listing allowed origins, methods, and headers. |
 | `env` | Non-sensitive environment variables and their string defaults. |
 | `limits` | Optional request resource limits. |
-| `execution` | Defaults to `{"mode":"ephemeral"}`. Trusted services with long-running I/O can use `shared`. |
+| `shared_safe` | Boolean. Defaults to `false`. Set to `true` for a stateless P3 handler that safely serves concurrent requests in one instance. |
 | `self_description` | Defaults to `{"hidden":false}`. Set `hidden` to `true` to return 404 on the reserved description paths. |
 | `$schema` | Optional schema reference for editors. |
 
@@ -588,28 +588,33 @@ Limits must be positive integers. For [hosted HTTP limits](#hosted-http-limits),
 
 For batch processing, measure the serialized request including escaping and encoding. Parsing, transformation and serialization consume memory and compute independently of the byte limits.
 
-The default `ephemeral` mode isolates each request. For trusted services you've tested with long-running I/O, you can choose `shared` mode. Keep the handler stateless in both modes. Requests with a verified application account always use a fresh instance. This keeps the account, optional Workspace membership and stream handles private to that request.
+<a id="shared-safe"></a>
+
+### Safe instance sharing
+
+`cell init` generates a stateless asynchronous WASI 0.3 (P3) handler and sets `shared_safe` to `true`.
 
 ```json
 {
-  "execution": {
-    "mode": "shared",
-    "max_concurrent_per_instance": 200,
-    "max_requests_per_instance": 10000,
-    "instance_idle_ttl_ms": 30000
-  }
+  "name": "city-guide",
+  "auth": "public",
+  "shared_safe": true
 }
 ```
 
-The example shows the default `shared` settings. Valid ranges are `1..=1024` for `max_concurrent_per_instance`, `1..=1000000` for `max_requests_per_instance`, and `100..=3600000` for `instance_idle_ttl_ms`. `cell dev` reloads `cell.json` automatically. Test each mode you use with real requests.
+Every Cell starts with a fresh instance per request (`ephemeral`). With this declaration the runtime may reuse a P3 instance across concurrent requests (`shared`) during slow outbound HTTP or high concurrency. The same rules apply to anonymous, access-secret and signed-in calls. The server manages pool limits, drains instances as load drops, releases idle instances and temporarily disables sharing after repeated faults.
 
-With `execution.max_concurrent_per_instance = 1`, an instance runs one task group at a time. Each invocation has its own compute budget. Child tasks can continue after a client disconnects or receives a response. The concurrency slot stays occupied until the group finishes or the instance is destroyed. Check whether external writes are idempotent before retrying.
+When modifying an existing Cell with a missing or false declaration, review it and refactor it for safe sharing. Move request data, user identity, credentials and stream handles out of globals, including `static`, `OnceLock`, `Mutex` and thread-local storage. Keep them local to the handler. Migrate synchronous P2 handlers to async P3 where possible. Avoid holding global locks across `.await` and waiting on futures that never make progress.
+
+Test overlapping calls with distinct users and Workspaces. Verify that each response and write belongs to the intended caller, then set `shared_safe` to `true`. If P2 is required or mutable request state cannot be isolated, leave the field false or absent and explain why in the project. P2 always uses fresh instances. The host isolates its own identity and resource handles. Your declaration covers the code inside the component.
+
+Child tasks can continue after a client disconnects or receives a response. The concurrency slot stays occupied until the group finishes or the instance is destroyed. Check whether external writes are idempotent before retrying.
 
 <a id="hosted-http-limits"></a>
 
 ### Hosted HTTP limits
 
-Hosted Cells run in `ephemeral` mode. The Space Owner's plan applies even when an Editor deploys the Cell. The following allowances apply where the hosting environment has enabled metering and higher limits. Check `clamped_overrides` in the deployment result for any reductions.
+The Space Owner's plan applies even when an Editor deploys the Cell. The following allowances apply where the hosting environment has enabled metering and higher limits. Check `clamped_overrides` in the deployment result for any reductions.
 
 | Limit | Free | Pro |
 | --- | ---: | ---: |
@@ -734,7 +739,7 @@ In `invoke --json`, `status` is the outer HTTP status, `business_status` is the 
 
 ## Add user sign-in to a Cell
 
-Version 0.14.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
+Version 0.15.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
 
 ```sh
 cell pack --manifest-dir examples/folio --output folio.tar.gz
@@ -984,7 +989,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.14.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.15.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"
@@ -1037,7 +1042,7 @@ After deployment, test HTTP behavior, `/_cell/openapi.json`, `/_cell/skill.zip` 
 - Public outbound HTTP and HTTPS are allowed by default. Loopback, private networks and cloud metadata endpoints are restricted. The HTTP SDK reports blocked destinations as `DESTINATION_PROHIBITED`. Set upstream timeouts and handle failures. Opt in to loopback access for local mocks when needed.
 - The platform checks and strips `X-Cell-Access-Secret` before invoking your handler. Space and Cell names identify the route, not the caller. Return application errors with your own HTTP status and body. The platform reserves `x-cell-error` and `x-cell-stream`.
 
-The default `json` and `p3` SDK features provide asynchronous handlers in `ephemeral` and `shared` modes. The Rust target name `wasm32-wasip2` doesn't select the SDK's `p2` feature. For standard WASI 0.2, set `default-features = false, features = ["json", "p2"]`, use synchronous handler and outbound signatures, and select `ephemeral`. Choose only one of `p2` and `p3`.
+The default `json` and `p3` SDK features provide asynchronous handlers in `ephemeral` and `shared` modes. The Rust target name `wasm32-wasip2` doesn't select the SDK's `p2` feature. For standard WASI 0.2, set `default-features = false, features = ["json", "p2"]`, use synchronous handler and outbound signatures, and leave `shared_safe` false. Choose only one of `p2` and `p3`.
 
 Read the request's environment snapshot with `cell_sdk::config` and access persistent data with `cell_sdk::resources`. The host determines the running Space. See the [working example](#resources-live).
 
@@ -1122,7 +1127,7 @@ curl --config "$CURL_CONFIG" --fail --get "$CELL_BASE/download" \
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.14.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
+`v0.15.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
@@ -1346,7 +1351,7 @@ For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 
 Use separate Spaces for mutually untrusted code. Use User data scope for private application accounts and Workspace data scope for teams. The host determines the Space independently of request parameters. The application must still authorize each user to access an order or download an invoice.
 
 ```rust
-// Pseudocode. See the working example above for v0.14.0 signatures.
+// Pseudocode. See the working example above for v0.15.0 signatures.
 use cell_sdk::{config, kv, tables, documents, files};
 
 let state = kv::standard();
@@ -1473,7 +1478,7 @@ Use Tables for structured data with uniqueness or relationship constraints. Reus
 
 #### Declare table names and constraints in Rust
 
-Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.14.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
+Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.15.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
 
 Each index, primary key or unique key can contain **one to four fields**, compared in declaration order. The table itself can have more fields. An empty or five-column key fails creation or migration and leaves an existing definition in effect.
 
@@ -2093,7 +2098,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.14.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.15.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 
