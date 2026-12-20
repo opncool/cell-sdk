@@ -4,7 +4,7 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](#managed-resources).
 
-This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.15.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
+This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.15.1`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
 
 <a id="first-cell"></a>
 
@@ -30,9 +30,11 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolch
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-**Match the CLI to the SDK.** This guide covers [v0.15.0](https://github.com/opncool/cell-sdk/releases/tag/v0.15.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
+**Match the CLI to the SDK.** This guide covers [v0.15.1](https://github.com/opncool/cell-sdk/releases/tag/v0.15.1). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
 
-**Upgrading to v0.15.0.** Update the CLI and SDK together and restart `cell dev`. Remove the old `execution` field from `cell.json`. Existing projects can omit `shared_safe` for a fresh instance per request. Before enabling [safe instance sharing](#shared-safe), check that overlapping requests keep their state separate. Rebuild, test and redeploy your Wasm.
+**Upgrading to v0.15.1.** This patch improves [CLI logout](#login) on unstable connections. If you already use v0.15.0, update the CLI without redeploying your Cells.
+
+**From versions before v0.15.0.** Update the CLI and SDK together and restart `cell dev`. Remove the old `execution` field from `cell.json`. Existing projects can omit `shared_safe` for a fresh instance per request. Before enabling [safe instance sharing](#shared-safe), check that overlapping requests keep their state separate. Rebuild, test and redeploy your Wasm.
 
 Keep non-sensitive defaults in `cell.json` under `env` and remove the old `secrets` field. Set variables and secrets in the console. Your code can read them without declaring them in the project. A Cell value overrides a Space value, and both override the project default, even when the value is an empty string. If your application used `CELL_SECRET` or `CELL_SPACE_SECRET` as a business credential, configure a separate secret and update your code to read it.
 
@@ -741,7 +743,7 @@ In `invoke --json`, `status` is the outer HTTP status, `business_status` is the 
 
 ## Add user sign-in to a Cell
 
-Version 0.15.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
+Version 0.15.1 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
 
 ```sh
 cell pack --manifest-dir examples/folio --output folio.tar.gz
@@ -906,7 +908,7 @@ cell logout
 
 The CLI and web console use the same account and Space roles. Owners manage membership, invitations and suspension of the entire Space. Editors manage resources. Viewers can inspect structure, runtime logs and settings metadata. Business records, configuration values, file contents and download URLs are restricted. The server checks role changes, removals and session revocations on each request.
 
-Manage your CLI sessions with `cell sessions list` and `cell sessions revoke <SESSION_ID>` or in the web console under account security. The console lists both browser and CLI sessions. You can revoke one session, revoke by sign-in application or sign out on all devices. Revoking the current browser session signs you out. If a result is pending, keep the operation ID and check it on the security page with a valid session for the same account. `cell logout` revokes the current CLI session and removes local credentials. Browser sessions stay separate. If the server is unreachable, the CLI still clears local credentials and reports that revocation is unconfirmed. You can finish revoking the session in the web console.
+Manage your CLI sessions with `cell sessions list` and `cell sessions revoke <SESSION_ID>` or in the web console under account security. The console lists both browser and CLI sessions. You can revoke one session, revoke by sign-in application or sign out on all devices. Revoking the current browser session signs you out. If a result is pending, keep the operation ID and check it on the security page with a valid session for the same account. `cell logout` revokes the current CLI session and removes local credentials. Browser sessions stay separate. After a connection failure or temporary gateway error, the CLI checks that the original session is still active for the same account before retrying once. Pending operations are never replayed. If revocation remains unconfirmed, local credentials stay cleared and the command exits with an error. Use the session ID in the output to revoke that session from account security or another CLI login. Running logout again after local sign-out cannot revoke the previous session.
 
 | Setting | Flag | Environment variable |
 | --- | --- | --- |
@@ -991,7 +993,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.15.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.15.1, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"
@@ -1129,7 +1131,7 @@ curl --config "$CURL_CONFIG" --fail --get "$CELL_BASE/download" \
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.15.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
+`v0.15.1` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
@@ -1353,7 +1355,7 @@ For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 
 Use separate Spaces for mutually untrusted code. Use User data scope for private application accounts and Workspace data scope for teams. The host determines the Space independently of request parameters. The application must still authorize each user to access an order or download an invoice.
 
 ```rust
-// Pseudocode. See the working example above for v0.15.0 signatures.
+// Pseudocode. See the working example above for v0.15.1 signatures.
 use cell_sdk::{config, kv, tables, documents, files};
 
 let state = kv::standard();
@@ -1480,7 +1482,7 @@ Use Tables for structured data with uniqueness or relationship constraints. Reus
 
 #### Declare table names and constraints in Rust
 
-Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.15.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
+Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.15.1, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
 
 Each index, primary key or unique key can contain **one to four fields**, compared in declaration order. The table itself can have more fields. An empty or five-column key fails creation or migration and leaves an existing definition in effect.
 
@@ -2100,7 +2102,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.15.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.15.1` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 
