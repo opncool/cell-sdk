@@ -371,19 +371,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "upload_id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "format": "uuid"
-                  },
                   "if_version": {
                     "type": "string",
                     "minLength": 1
                   }
-                },
-                "required": [
-                  "upload_id"
-                ]
+                }
               }
             }
           }
@@ -401,47 +393,6 @@
           },
           "412": {
             "description": "Precondition failed"
-          }
-        }
-      }
-    },
-    "/receipts/recover": {
-      "post": {
-        "operationId": "checkout_receipts_recover",
-        "summary": "Confirm the receipt upload for this path or retrieve its original result",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "upload_id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "upload_id"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Operation result",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found"
           }
         }
       }

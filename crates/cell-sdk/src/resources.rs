@@ -312,7 +312,19 @@ pub async fn open(model: Model, name: &str, create: Option<&Value>) -> Result<Ha
     };
     let mut args = json!({"name":name});
     let action = if let Some(schema) = create {
-        args["schema"] = schema.clone();
+        if matches!(model, Model::Tables) {
+            args["schema"] = schema.clone();
+        } else {
+            let options = schema
+                .as_object()
+                .ok_or_else(|| Error::local("INVALID_REQUEST"))?;
+            for (key, value) in options {
+                if !matches!(key.as_str(), "description" | "data_scope") {
+                    return Err(Error::local("INVALID_REQUEST"));
+                }
+                args[key] = value.clone();
+            }
+        }
         "open_or_create"
     } else {
         "open"
@@ -592,20 +604,12 @@ impl Files {
             .call(Model::Files, "presign_read", json!({"path":path}))
             .await
     }
-    /// Generate and retain a fresh upload UUID before writing. After an
-    /// interrupted finish, verify the same UUID with complete_upload.
-    pub async fn write_stream(
-        self,
-        path: &str,
-        upload_id: &str,
-        if_version: Option<&str>,
-    ) -> Result<Writer> {
+    /// Publish a complete file. Pass a version to guard against concurrent edits.
+    pub async fn write_stream(self, path: &str, if_version: Option<&str>) -> Result<Writer> {
         write_stream(
             Model::Files,
-            self.0.arguments(conditional(
-                json!({"path":path,"upload_id":upload_id}),
-                if_version,
-            )),
+            self.0
+                .arguments(conditional(json!({"path":path}), if_version)),
         )
         .await
     }
@@ -637,17 +641,18 @@ impl Handle {
         self.call("update", conditional(body, if_version)).await
     }
     pub async fn query(&self, args: Value) -> Result<Value> {
-        self.call(
-            if matches!(self.model, Model::Tables) {
-                "query"
-            } else {
-                "find"
-            },
-            args,
-        )
-        .await
+        self.table_only()?;
+        self.call("query", args).await
+    }
+    fn table_only(&self) -> Result<()> {
+        if matches!(self.model, Model::Tables) {
+            Ok(())
+        } else {
+            Err(Error::local("UNSUPPORTED_FOR_DOCUMENTS"))
+        }
     }
     pub async fn plan(&self, changes: Value) -> Result<Value> {
+        self.table_only()?;
         self.call(
             "plan",
             json!({"expected_version":self.view,"changes":changes}),
@@ -655,12 +660,8 @@ impl Handle {
         .await
     }
     pub async fn apply(&self, plan: Value) -> Result<Value> {
-        let key = if matches!(self.model, Model::Tables) {
-            "table_id"
-        } else {
-            "collection_id"
-        };
-        if plan[key] != self.id || plan["expected_version"] != self.view {
+        self.table_only()?;
+        if plan["table_id"] != self.id || plan["expected_version"] != self.view {
             return Err(Error::local("INVALID_PLAN_IDENTITY"));
         }
         self.call("apply", plan).await
@@ -720,6 +721,27 @@ pub async fn open_table<T: TableModel>() -> Result<Handle> {
 #[cfg(test)]
 mod scope_tests {
     use super::*;
+
+    #[test]
+    fn document_handles_reject_table_operations_before_calling_the_host() {
+        let collection = Handle {
+            model: Model::Documents,
+            id: "notes".into(),
+            view: "1".into(),
+            data_scope: DataScope::Space,
+        };
+        fn rejected(operation: impl Future<Output = Result<Value>>) {
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            let std::task::Poll::Ready(Err(error)) = std::pin::pin!(operation).poll(&mut context)
+            else {
+                panic!("expected a local error");
+            };
+            assert_eq!(error.name, "UNSUPPORTED_FOR_DOCUMENTS");
+        }
+        rejected(collection.query(json!({})));
+        rejected(collection.plan(json!({})));
+        rejected(collection.apply(json!({})));
+    }
 
     #[test]
     fn optional_reads_only_hide_resource_absence() {

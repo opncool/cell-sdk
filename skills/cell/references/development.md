@@ -4,7 +4,7 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](#managed-resources).
 
-This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.15.1`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
+This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.16.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
 
 <a id="first-cell"></a>
 
@@ -30,9 +30,9 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolch
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-**Match the CLI to the SDK.** This guide covers [v0.15.1](https://github.com/opncool/cell-sdk/releases/tag/v0.15.1). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
+**Match the CLI to the SDK.** This guide covers [v0.16.0](https://github.com/opncool/cell-sdk/releases/tag/v0.16.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
 
-**Upgrading to v0.15.1.** This patch improves [CLI logout](#login) on unstable connections. If you already use v0.15.0, update the CLI without redeploying your Cells.
+**Upgrading to v0.16.0.** Update the CLI and SDK together and restart `cell dev`. For [managed resources](#managed-resources), create document collections with an optional description, remove document schemas and use Tables for indexed queries. Use `kv().get()` for values or `kv().get_entry()` for metadata. Back up existing local data before resetting `.cell/resources` if the CLI reports that the local store needs a reset.
 
 **From versions before v0.15.0.** Update the CLI and SDK together and restart `cell dev`. Remove the old `execution` field from `cell.json`. Existing projects can omit `shared_safe` for a fresh instance per request. Before enabling [safe instance sharing](#shared-safe), check that overlapping requests keep their state separate. Rebuild, test and redeploy your Wasm.
 
@@ -743,7 +743,7 @@ In `invoke --json`, `status` is the outer HTTP status, `business_status` is the 
 
 ## Add user sign-in to a Cell
 
-Version 0.15.1 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
+Version 0.16.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
 
 ```sh
 cell pack --manifest-dir examples/folio --output folio.tar.gz
@@ -993,7 +993,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.15.1, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.16.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"
@@ -1131,7 +1131,7 @@ curl --config "$CURL_CONFIG" --fail --get "$CELL_BASE/download" \
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.15.1` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
+`v0.16.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
@@ -1201,7 +1201,7 @@ cell dev --realm "$REALM" --user "$ALICE" --workspace "$NORTH" --workspace "$SOU
 cell invoke /document --user "$ALICE" --workspace "$NORTH" -X PUT --body-json '{"text":"North only"}'
 cell invoke /document --user "$ALICE" --workspace "$SOUTH"    # text is null in a new team
 cell resource documents open_or_create --input - <<'JSON'
-{"name":"team_notes","data_scope":"workspace","schema":{}}
+{"name":"team_notes","data_scope":"workspace"}
 JSON
 cell resource kv get --realm "$REALM" --workspace "$NORTH" --input - <<'JSON'
 {"key":"team-docs/document"}
@@ -1304,7 +1304,7 @@ async fn receive(sku: &str) -> resources::Result<Value> {
 }
 ```
 
-`resources::open(model, name, None)` opens an existing resource. Passing `Some(&schema)` creates it if missing. Implement `resources::TableModel` with `NAME` and `schema()` to call `open_table::<T>()` or `open_or_create_table::<T>()`. See `examples/checkout`.
+`resources::open(model, name, None)` opens an existing resource. For Tables, pass `Some(&schema)` to create a missing table. For Documents, use `Some(&json!({"description":"Personal notes"}))` or `Some(&json!({}))` to create a missing collection. Implement `resources::TableModel` with `NAME` and `schema()` to call `open_table::<T>()` or `open_or_create_table::<T>()`. See `examples/checkout`.
 
 A handle keeps the resource model and identity. `handle.call(action, json!(...))` supplies the target and, for Tables, the schema view. With `resources::call(Model::Tables, action, &params)` or a tool request, include `name` or the identity from the handle in the parameters. A table and a collection can share a name. Guest code cannot switch Spaces.
 
@@ -1312,14 +1312,14 @@ In WIT package `cell:platform@1.0.0`, the `application` world imports `resources
 
 | Resource or operation | Input and result |
 | --- | --- |
-| `kv` and `capacity` | Use `key` for `get`, `set` and `delete`. Include `value` for `set` and a positive `ttl_seconds` for expiry. For `list`, pass `prefix` and `page_size`, then pass a nonempty `next` unchanged as `after`. Capacity listings can include expired keys. Use `read_stream` above 2 MiB because a direct `get` returns 413. |
-| `kv` | Also supports `get_entry`, `incr` with `delta`, `delete_if_version` and the options `if_absent`, `if_version` and `keep_ttl`. With `resources::kv().get::<Value>(key).await?`, `None` means missing and `Some(Value::Null)` means stored JSON null. |
-| `tables` and `documents` | Use `name` with `open`, `open_or_create` and `inspect`. Supply `schema` for creation. Declare table `fields` and use one to four columns for `primary` and each index's `fields`. A document index can use `{"indexes":[{"name":"by_tag","paths":[["tags"]],"multi":true}]}`. Use `id` with `get`, `delete` and `delete_if_version`. The last also requires `if_version`. |
+| `kv` and `capacity` | Use `key` for `get`, `set` and `delete`. Include `value` for `set` and a positive `ttl_seconds` for expiry. For `list`, pass `prefix` and `page_size`, then pass a nonempty `next` unchanged as `after`. Capacity TTL ranges from 1 to 31,536,000 seconds (365 days). Omit it for no expiry. Capacity listings can include expired keys. Use `read_stream` above 2 MiB because a direct `get` returns 413. |
+| `kv` | Values can be up to 1 MiB. The SDK exposes `get_entry` for full metadata and `get` for just the value. Both use the same `get` action. Additional actions include `incr` with `delta`, `delete_if_version` and the options `if_absent`, `if_version` and `keep_ttl`. With `resources::kv().get::<Value>(key).await?`, `None` means missing and `Some(Value::Null)` means stored JSON null. |
+| `tables` and `documents` | Use `name` with `open`, `open_or_create` and `inspect`. For a table, supply `schema` with fields and a primary key. For a collection, supply an optional `description` directly. Use `id` with `get`, `delete` and `delete_if_version`. The last also requires `if_version`. |
 | `tables` | `insert` takes `values`. `get` and `update` can also use a business `key` object. Supply `changes` or `increment` for updates. `filter` supports `eq/ne/lt/lte/gt/gte`. With `required: true`, zero matches roll back the operation. For `upsert`, provide `conflict_target` (such as `primary`), `values` and `changes`. `query` and `count` accept `filter`. Declare a reference with `{"type":"reference","table":"customers"}` and use `"joins":[{"field":"customer","as":"buyer"}]` to follow it. |
-| `documents` | `insert` takes `value`. `put` takes `id` and a complete `value`. For `update`, send `id`, `if_version` and `patch`. Put `set` and `remove` alongside `patch`, as in `{"name":"orders","id":"<ID>","if_version":"<VERSION>","patch":{"qty":3},"set":[{"path":["meta","tag"],"value":null}],"remove":[["draft"]]}`. A `set` inside `patch` is a normal property. `find` and `count` accept `"filter":[{"path":["subject"],"op":"eq","value":"hello"}]`. `list` uses stable ordering by default. |
-| Pagination and types | `pos.page_index` starts at 0. `page_size` ranges from 1 to 1000 and defaults to 50. `order_by` lists fields and directions in priority order. Standard pages include `total_items` and `total_pages`. A top-level `no_total: true` on a table query replaces the totals with `has_more`. Send exact decimal strings and RFC 3339 timestamps with an offset. |
+| `documents` | `insert` takes `value`. `put` takes `id` and a complete `value`. For `update`, send `id`, `if_version` and `patch`. Put `set` and `remove` alongside `patch`, as in `{"name":"orders","id":"<ID>","if_version":"<VERSION>","patch":{"qty":3},"set":[{"path":["meta","tag"],"value":null}],"remove":[["draft"]]}`. A `set` inside `patch` is a normal property. Use `list` to page by ID and `count` for the total. Neither accepts filters. |
+| Pagination and types | `pos.page_index` starts at 0. `page_size` ranges from 1 to 1000 and defaults to 50. `order_by` lists fields and directions in priority order. Standard pages include `total_items` and `total_pages`. A top-level `no_total: true` on a table query or document list replaces the totals with `has_more`. Send exact decimal strings and RFC 3339 timestamps with an offset. |
 | `batch` and `transaction` | `resources::batch(&items)` returns individual results. `resources::atomic(&items)` commits everything or rolls it all back. One item might be `{"resource":"tables","action":"get","body":{"name":"inventory","key":{"sku":"A"}}}`. Atomic and interactive transactions combine CRUD, queries and counts for Tables and Documents. Schema changes, KV and Files are outside their scope. For an interactive transaction, call `resources::Transaction::begin().await?`, use `step(resource,action,body)` and finish with `commit` or `rollback`. |
-| `files` | Use `path` for `stat`, `delete` and `presign_read`. Add `if_version` for `delete_if_version`. Generate and retain a fresh UUID as `upload_id` before `create_upload`. Supply `path` and `upload_id` plus optional `size`, `content_type` and `if_version`. PUT the bytes to `url`, then call `complete_upload` with the same `upload_id`. Check `status` after a disconnect. Repeating confirmation returns the original result. Cancel with `abort_upload`. Use `prefix` and `after` for `list`. |
+| `files` | Use `path` for `stat`, `delete` and `presign_read`. Add `if_version` for `delete_if_version`. Generate and retain a fresh UUID as `upload_id` before `create_upload`. Supply `path` and `upload_id` plus optional `size`, `content_type` and `if_version`. PUT the bytes to `url`, then call `complete_upload` with the same `upload_id`. Check `status` after a disconnect. Repeating confirmation within one hour of publication returns the original result. Cancel with `abort_upload`. Use `prefix` and `after` for `list`. |
 
 #### Change a schema without losing data
 
@@ -1331,7 +1331,7 @@ In WIT package `cell:platform@1.0.0`, the `application` world imports `resources
 
 #### Stream data and build tools
 
-`resources::write_stream(Model::Files, json!({"path":"reports/a","upload_id":operation_id}))` returns a writer. Await `send(&bytes).await` for each chunk before sending the next, then call `finish().await`. Dropping an unfinished writer cancels the stream. Use `resources::read_stream(Model::Files,json!({"path":"reports/a"}))` and `next_chunk().await` to read. For capacity KV, use `Model::Capacity` and `key`. Check the outcome of interrupted writes before attempting them again, including direct uploads.
+`resources::write_stream(Model::Files, json!({"path":"reports/a"}))` returns a writer. Await `send(&bytes).await` for each chunk before sending the next, then call `finish().await`. Dropping an unfinished writer cancels the stream. Use `resources::read_stream(Model::Files,json!({"path":"reports/a"}))` and `next_chunk().await` to read. For capacity KV, use `Model::Capacity` and `key`. Check the outcome of interrupted writes before attempting them again, including direct uploads.
 
 Management data routes start with `/_cell/resources` locally and `/spaces/{space_id}/resources` in the cloud. Append `/{resource}/{action}` for shared data or structural changes. Append `/users/{realm_id}/{user_id}/{resource}/{action}` or `/workspaces/{realm_id}/{workspace_id}/{resource}/{action}` for one target. The cloud directories at `/users/list` and `/workspaces/list` accept a POST with optional `realm_id`, the matching `user_id` or `workspace_id`, `query` and top-level pagination fields. Append `/config/{action}` for configuration. Prefer the CLI for session access.
 
@@ -1355,7 +1355,7 @@ For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 
 Use separate Spaces for mutually untrusted code. Use User data scope for private application accounts and Workspace data scope for teams. The host determines the Space independently of request parameters. The application must still authorize each user to access an order or download an invoice.
 
 ```rust
-// Pseudocode. See the working example above for v0.15.1 signatures.
+// Pseudocode. See the working example above for v0.16.0 signatures.
 use cell_sdk::{config, kv, tables, documents, files};
 
 let state = kv::standard();
@@ -1380,10 +1380,10 @@ For both tables and collections, `open` requires an existing resource. `open_or_
 | Standard KV | Update small values by key | Caches, counters, short-lived markers | Atomic operations on one key, conditional writes and TTL. |
 | Capacity KV | Store large objects and snapshots | JSON exports, computation results, archives | Whole-value or streaming replacement, second-level expiry and relaxed listings. No conditional writes or increments. |
 | Tables | Enforce structure and relationships | Orders, inventory, users, ledger entries | Schemas, unique keys, references, joins, exact values and transactions. |
-| Documents | Query and edit flexible JSON | Preferences, drafts, third-party payloads | Literal keys, path queries, atomic patches and selective indexing. |
+| Documents | Read and edit flexible JSON by ID | Preferences, drafts, third-party payloads | Literal keys, nested updates and atomic patches. |
 | Files | Track files by path through upload and publication | Images, attachments, downloadable reports, direct uploads | Streams, metadata, conditional publication, repeatable confirmation and recovery. |
 
-Use capacity KV for large JSON that you read and write as a whole. Use Documents if you frequently query or edit internal paths. For filenames, upload sessions and controlled downloads, choose Files. Enforce unique emails, order numbers and referential integrity in Tables. A client-side lookup followed by a write leaves a race.
+Use capacity KV for large JSON that you read and write as a whole. Use Documents if you frequently edit internal paths. For filenames, upload sessions and controlled downloads, choose Files. Enforce unique emails, order numbers and referential integrity in Tables. A client-side lookup followed by a write leaves a race.
 
 <a id="config-by-key"></a>
 
@@ -1482,9 +1482,9 @@ Use Tables for structured data with uniqueness or relationship constraints. Reus
 
 #### Declare table names and constraints in Rust
 
-Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.15.1, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
+Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.16.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
 
-Each index, primary key or unique key can contain **one to four fields**, compared in declaration order. The table itself can have more fields. An empty or five-column key fails creation or migration and leaves an existing definition in effect.
+Each primary key, unique key or index accepts **1 to 16 fields** in declaration order. Encoded keys can occupy up to 1,500 bytes. Each table allows three indexes on Free and six on Pro or locally, including the primary key. Avoid adding an ordinary index whose fields duplicate another key or form its leading prefix. After a downgrade, existing indexes remain usable. Remove excess indexes before adding more.
 
 ```rust
 // Pseudocode
@@ -1657,7 +1657,7 @@ Express a rename explicitly as `old_name -> new_name` to preserve field identity
 
 ### Documents
 
-Use Documents to query, sort and edit JSON by path. Field names, values and nesting are preserved. Formatting and object key order can change. Unsupported input returns an error. Use a collection name and the document ID and version returned by the service. Index only the paths you query. Other fields can still be stored.
+Use Documents to store flexible JSON by ID and edit individual paths. Objects preserve their keys and values, including nested arrays. Formatting and key order can change. Use Tables for field filters, custom sorting, indexes and joins.
 
 ```json
 {
@@ -1669,13 +1669,13 @@ Use Documents to query, sort and edit JSON by path. Field names, values and nest
 }
 ```
 
-Use `["customer", "id"]` for nested `customer.id` and `["vendor.code"]` for the literal key containing a dot. Choose the comparison type in your schema or query. Here `total` is a JSON string and sorts as text. Use Tables for orders that need numeric constraints on amounts.
+Use `["customer", "id"]` for nested `customer.id` and `["vendor.code"]` for the literal key containing a dot. Here `total` is a JSON string. Use Tables for orders that need numeric constraints on amounts.
 
 A `patch` updates top-level properties. Setting `customer` to `{"name":"Qin"}` replaces the entire nested object, including its ID. To keep the ID and other properties, set the path `["customer","name"]` atomically. Null is a value. To remove a field, use an explicit removal. Patching a missing document does not create it.
 
-Different documents can be updated concurrently. Supply the expected version to detect competing edits on the same document. For frequently updated summaries, consider independent documents or a summary you can rebuild. Small patches and fewer indexes reduce overhead, though updating a large JSON body still takes work.
+Different documents can be updated concurrently. Supply the expected version to detect competing edits on the same document. For frequently updated summaries, consider independent documents or a summary you can rebuild. Small patches reduce transfer size, though updating a large JSON body still takes work.
 
-For arrays, distinguish one element satisfying both conditions from separate elements independently satisfying each condition. Use supported same-element expressions. Multivalue indexes return each document once in results and counts.
+List documents in ID order with `list`. Use `pos.order_by` with `["id.asc"]` or `["id.desc"]`, and `no_total: true` when you only need the next page indicator. Use `count` for the number of documents in the current scope.
 
 ### Files
 
@@ -1683,9 +1683,9 @@ Files use logical paths such as `invoices/order-42.pdf`. Work with paths, metada
 
 Stream small or generated content directly. For large browser uploads, start a direct upload through the SDK or Cell API, send the bytes to the returned temporary URL, then publish with the original `upload_id`. Treat the URL as a credential. Use it unchanged and keep it out of logs.
 
-Starting an upload captures the current path version or its absence. Publication succeeds only if that state still matches. On conflict, check the current version and explicitly start a new operation if replacement is intended. Transferring all bytes alone does not publish the file.
+Pass `if_version` to guard an edit. The service checks it when the upload starts and when it publishes. A competing update or deletion causes a conflict. Without a version, the last successful publication wins and can recreate a deleted path. A stream uses no upload ID. If its completion response is lost, do not automatically repeat the write.
 
-Confirming again with the original ID returns the original result, even if the path has since changed. After a disconnect, retain the ID and check the outcome before uploading again. Canceling does not undo a completed publication. Ending a request leaves durable upload sessions intact. See [Concurrent uploads](#file-upload).
+Direct uploads expire after 15 minutes. For one hour after publication, confirming again with the original ID returns the original result, even after a replacement. Cancellation cannot undo a published file. See [Concurrent uploads](#file-upload).
 
 ### Combine resources
 
@@ -1707,7 +1707,7 @@ Consider a store that takes orders and generates reports.
 | --- | --- | --- |
 | Payment endpoint and token | Variable and Secret | Read both from one configuration snapshot. Keep the token out of responses and logs. |
 | Customers, orders and stock | Tables | Enforce unique order numbers, customer references and conditional stock updates. |
-| Customer surveys and preferences | Documents | Preserve the original JSON and index the paths you query. |
+| Customer surveys and preferences | Documents | Preserve nested JSON and update individual paths. |
 | Progress of a report job | Standard KV | Rebuild progress if needed. Use a TTL to expire it. |
 | Complete report snapshots | Capacity KV | Read a result by key, either in full or as a stream. |
 | Invoices in PDF format | Files | Publish and download files by path and recover interrupted uploads. |
@@ -1820,8 +1820,6 @@ Start with this document in the `drafts` collection.
 {"status":"draft","customer":{"id":"c-1","name":"Lin"},"total":199.9,"notes":"first","vendor.code":"A17"}
 ```
 
-Define a text projection on `status` and a composite projection on `["customer","id"]` (text) and `["total"]` (number). The number here illustrates JSON comparisons. For exact currency calculations, use a decimal representation.
-
 ```rust
 // Pseudocode. Choose set or remove explicitly for each patch.
 let drafts = documents::open("drafts").await?;
@@ -1835,7 +1833,7 @@ let saved = drafts.patch(
 ).await?;
 ```
 
-The service returns a new version with updated notes and preserves the other top-level fields. It keeps the document and query results consistent. Changes to `notes` or `customer.name` leave both projections alone. A change to `customer.id` or `total` updates the composite projection. The application only sends the patch.
+The service returns a new version with updated notes and preserves the other top-level fields.
 
 | Operation | Result |
 | --- | --- |
@@ -1860,7 +1858,7 @@ drafts.patch(
 
 On conflict, compare the current document with the intended change before deciding how to proceed.
 
-Use `["vendor.code"]` for the literal key containing a dot and `["customer","id"]` for a nested key. A string such as `"199.90"` has a different type from the number `199.9`. To match an item where both `sku=A` and `quantity>2`, use a supported same-element predicate. Two separate existence tests can match different array elements.
+Use `["vendor.code"]` for the literal key containing a dot and `["customer","id"]` for a nested key. A string such as `"199.90"` has a different type from the number `199.9`.
 
 <a id="file-upload"></a>
 
@@ -1870,7 +1868,7 @@ Assume `branding/logo.svg` is at version `v10`. The version numbers below are la
 
 ```rust
 // Pseudocode. The handle identifies a durable operation across requests.
-let upload = files::create_upload("branding/logo.svg", metadata).await?;
+let upload = files::create_upload("branding/logo.svg", metadata.if_version("v10")).await?;
 // Give only the scoped transfer capability to an authorized client.
 transfer_to_authorized_target(upload.transfer, content).await?;
 let published = files::complete_upload(upload.handle).await?;
@@ -2102,7 +2100,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.15.1` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.16.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 
@@ -2113,7 +2111,7 @@ Start a [local session](#resources-live) in a fresh copy of the example. Open an
 | 3. Counters and markers | `cell invoke -X POST /views` increments the counter by one. `cell invoke -X POST /offers` uses `SetOptions` to create a marker conditionally. Repeat within 60 seconds to get 412. |
 | 4. Capacity KV snapshots | Run `cell invoke -X POST /snapshots` and wait at least one second. Run `cell invoke -X POST /snapshots/next` to get the first page. Pass each non-null `next` value unchanged as `after`, even if `items` is empty. Stop when `next` is null. Try `/stream` for streaming. |
 | 5. Document edits | Run `cell invoke -X POST /drafts` and pass the returned `id` and `version` to `/drafts/edit` as `id` and `if_version`. The city becomes null, the postal code stays intact and the `old` field disappears. Reusing the old version returns 412. |
-| 6. File receipts | Save a fresh UUID. Send it as `upload_id` to `/receipts` to upload a sample receipt. Include a known `if_version` for replacements. If you lose the completion response, use the same ID with `/receipts/recover`. Recovering an earlier receipt leaves newer files intact. Retain the ID while the outcome is unconfirmed. |
+| 6. File receipts | Send `{}` to `/receipts` to stream a sample receipt. For replacements, include `if_version` from the previous result. Reusing a stale version returns 412. |
 | 7. Configuration | Use a [dedicated local file](#checkout-config) or the management commands above. `cell invoke /` returns only display values. Test missing keys, explicit empty strings and restoring inheritance. The example validates payment settings without charging anyone. |
 | 8. Schema changes | Run `cell invoke -X POST /tasks/plan` and review the proposed rename and field addition. Only if the status is `planned` and you accept the changes, pass the saved `submission_id` and `expected_version` to `/tasks/apply`. Query `/tasks/status` with the original `submission_id`. Planning again returns `ready` and the retained task data. |
 | 9. Cross-check results | Run `cell resource` in the same project to access local data. Check stock and both pagination modes with the commands below. For deployed data, use `--cloud --space <SPACE>` and an authorized member session. |
@@ -2182,7 +2180,7 @@ The host supplies local or deployed resources to the same `cell_sdk` calls. You 
 | --- | --- |
 | Wasm, SDK and WIT | Run locally with the same application interfaces and error semantics. |
 | Variables and Secrets | Cell loads a complete snapshot of local string values into WASI. Read by key without duplicate declarations. |
-| Standard KV, Tables and Documents | Cell sets up local SQLite storage. |
+| Standard KV, Tables and Documents | Cell sets up persistent local storage. |
 | Capacity KV and Files | Cell uses local directories. Capacity KV checks individual key expiry to the second and lists candidates. Files supports publication and recovery. |
 | Cell API | The local development session can access the same resources without invoking the Wasm application. |
 
@@ -2198,7 +2196,7 @@ Keep `.env` private and exclude it from commits and build artifacts. A key's nam
 
 The [checkout configuration walkthrough](#config-local-cloud-example) uses one SDK function locally and in the cloud. It covers inheritance, overrides, restoring inheritance, missing values, defaults, empty strings and parsing errors.
 
-Cell stores project data in `.cell/resources/`. A matching cloud Space or Cell name and a configured cloud CLI profile leave this data isolated. A missing, failed or unsupported local operation never falls back to cloud storage. Cell handles local persistence and recovery without a separate PostgreSQL or S3 setup. Deployments do not upload or sync local data automatically.
+Cell stores project data in `.cell/resources/`. A matching cloud Space or Cell name and a configured cloud CLI profile leave this data isolated. A missing, failed or unsupported local operation never falls back to cloud storage. Cell handles local persistence and recovery without a separate storage service. Deployments do not upload or sync local data automatically.
 
 The first downloads of the CLI, SDK and build dependencies may require network access. After caching them and replacing external HTTP dependencies with local mocks, you can run `cell dev` and local resource commands offline. Verify cloud performance and concurrency separately in the target environment.
 

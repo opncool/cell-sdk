@@ -112,8 +112,9 @@ async fn handle(req: Request) -> Response {
     let result = match req.path() {
         "/orders/seed" | "/orders/report" | "/orders/reserve" | "/tasks/plan" | "/tasks/apply"
         | "/tasks/status" => tables::handle(req.path(), input).await,
-        "/offers" | "/snapshots" | "/snapshots/next" | "/drafts" | "/drafts/edit" | "/receipts"
-        | "/receipts/recover" => recipes::handle(req.path(), input).await,
+        "/offers" | "/snapshots" | "/snapshots/next" | "/drafts" | "/drafts/edit" | "/receipts" => {
+            recipes::handle(req.path(), input).await
+        }
         "/order" => order(false).await,
         "/order/transaction" => order(true).await,
         "/stream" => stream_roundtrip().await,
