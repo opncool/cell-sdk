@@ -10,13 +10,17 @@ description: >-
 
 A Cell exposes one service to applications over HTTP and to agents through MCP tools derived from OpenAPI. Each invocation is stateless. A Space holds shared configuration and persistent data.
 
-## Storage in v0.16.0
+## Registration invitations in v0.17.0
+
+For web and WeChat Mini Program sign-in, read the Realm's registration policy and [handle invitation codes](references/development.md#registration-invitations). Existing users can sign in without a code. Keep codes out of logs and persistent storage.
+
+## Storage
 
 Use [Tables](references/development.md#managed-resources) for indexed queries and Documents for JSON records accessed by ID. Match the SDK and CLI versions when testing locally. Check the table index quota before adding indexes.
 
 ## Safe instance sharing
 
-With v0.16.0, `cell init` sets `shared_safe` for the default P3 handler. Remove any legacy `execution` setting. The runtime chooses when to share an instance.
+With v0.17.0, `cell init` sets `shared_safe` for the default P3 handler. Remove any legacy `execution` setting. The runtime chooses when to share an instance.
 
 Use stateless async P3 handlers with `"shared_safe": true` in `cell.json` for new Cells. When the field is missing or false in an existing project, review the handler and refactor it for concurrent use. Keep request data and credentials out of globals, release locks before awaiting and migrate synchronous P2 calls where possible. Verify overlapping requests under different identities before enabling sharing. If P2 is required or the handler cannot isolate request state, keep the declaration false or absent and document the reason. See [safe instance sharing](references/development.md#shared-safe).
 
@@ -24,7 +28,7 @@ Use stateless async P3 handlers with `"shared_safe": true` in `cell.json` for ne
 
 [Your first Cell](references/development.md#first-cell) is also [available online](https://cell.cool/skills/cell/references/development.md#first-cell). A local greeting service is a useful starting point for someone exploring Cell. For an existing project, use its actual inputs and expected results. When you cannot run commands, give reproducible steps and identify what remains unverified.
 
-- **Check the SDK and CLI.** The [setup guide](references/development.md#first-setup) covers installation and [platform requirements](references/development.md#platforms). Pair this kit with the [v0.16.0 CLI](https://github.com/opncool/cell-sdk/releases/tag/v0.16.0). The kit's wrappers verify the download against `SHA256SUMS`. For a matching local executable, set `CELL_BIN` to its absolute path. You can [test the SDK and examples](references/development.md#examples) with Cargo alone.
+- **Check the SDK and CLI.** The [setup guide](references/development.md#first-setup) covers installation and [platform requirements](references/development.md#platforms). Pair this kit with the [v0.17.0 CLI](https://github.com/opncool/cell-sdk/releases/tag/v0.17.0). The kit's wrappers verify the download against `SHA256SUMS`. For a matching local executable, set `CELL_BIN` to its absolute path. You can [test the SDK and examples](references/development.md#examples) with Cargo alone.
 - **Work locally.** Use `cell init` for a new project. For a local SDK build, [pass `--sdk-path`](references/development.md#standalone-project) to use the local checkout. Start `cell dev`, then run `cell invoke` from the same project. Look up tool names and arguments in OpenAPI or with `--mcp-list`. Compare [HTTP and MCP results](references/development.md#invoke-checks) for the same business input. You can develop, test, and run `cell pack` before signing in. Keep the tested artifact for deployment.
 - **Call a running service.** Use the service URL provided for the task. Read `_cell/SKILL.md` and `_cell/openapi.json` or discover tools at `_cell/mcp`. A private service can publish its descriptions while requiring authorization for actual calls. Send credentials only to the intended service.
 
@@ -40,7 +44,7 @@ Keep the [OpenAPI description and calling skill](references/development.md#self-
 
 ## Deploy and verify
 
-For [the first deployment](references/development.md#first-cloud), the user completes Google sign-in and authorizes the CLI in a browser. First sign-in creates a Cell account. On a headless host, use `cell login --no-browser` and have the user open the authorization link privately. If login expires, sign in again and reuse the verified package.
+For [the first deployment](references/development.md#first-cloud), the user completes Google sign-in and authorizes the CLI in a browser. New users may need an invitation code to create a Cell account. On a headless host, use `cell login --no-browser` and have the user open the authorization link privately. If login expires, sign in again and reuse the verified package.
 
 Check the account, role, and quotas with `cell me`, `cell space list`, and `cell space get`. Use an authorized Space and confirm any costs before upgrading. `cell deploy` activates a new version by default. Choose an unused name for a first deployment and check the current target and version before updating an existing service. [CLI profiles](references/development.md#login) use `CELL_API_URL` and `CELL_CONFIG`.
 

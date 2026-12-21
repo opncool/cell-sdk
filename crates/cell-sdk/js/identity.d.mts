@@ -110,6 +110,11 @@ export interface Account {
 }
 export interface SessionClient {
   workspaces: Workspaces
+  auth(action: "applications"): Promise<{
+    binding_id: UUID
+    registration_mode: "open" | "closed" | "invite_only" | null
+    items: { id: UUID, name: string, provider: string, entry: string, client_id: string | null }[]
+  }>
   auth(action: "account"): Promise<{ account: Account, [key: string]: unknown }>
   auth<T = unknown>(action: "account" | "sessions" | "profile" | "workspace" | "unbind" | "revoke", data?: object): Promise<T>
   request<T = unknown>(cell: string, path: string, options?: {
@@ -120,10 +125,15 @@ export interface SessionClient {
   logout(): Promise<unknown>
 }
 export interface MiniProgramClient extends SessionClient {
-  login(): Promise<Account>
+  login(options?: { invite_code?: string }): Promise<Account>
 }
+type WebStart = { application_id?: UUID } & (
+  | { intent?: "login", invite_code?: string }
+  | { intent: "bind" | "reauthenticate" }
+  | { intent: "replace", replace_id: UUID }
+)
 export type WebClient = SessionClient & {
-  auth(action: "start", data?: object): Promise<{ authorization_url: string }>
+  auth(action: "start", data?: WebStart): Promise<{ authorization_url: string }>
   auth(action: "complete", data: { state: string, code: string }): Promise<{ account: Account }>
 }
 interface Config {
@@ -153,6 +163,7 @@ export function webHandler(config: Config & {
   additionalApplicationIds?: UUID[]
 }, transport?: typeof fetch): (request: Request) => Promise<Response>
 export function webClient(path: string, transport?: typeof fetch): WebClient
+export function takeRegistrationInvite(): string | undefined
 export function workspaceClient(
   auth: (action: "workspace", data: Record<string, unknown>) => Promise<unknown>,
   ids?: IdSource,

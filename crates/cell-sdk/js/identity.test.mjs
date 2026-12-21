@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { miniProgram, webHandler, webClient, workspaceClient } from "./identity.mjs"
+import { miniProgram, webHandler, webClient, workspaceClient, takeRegistrationInvite } from "./identity.mjs"
 const binding = "998a9312-55b1-415f-9230-037c82315e37"
 const session = binding + "." + "a".repeat(43)
 const config = { space: "folio", origin: "https://reader.example", applicationId: binding,
@@ -44,13 +44,67 @@ test("mini program coalesces login, scopes its session and clears on rejection",
   await assert.rejects(client.auth("account"), { status: 401 })
 })
 
+test("mini program discovers policy and starts a fresh login after an invitation error", async () => {
+  const starts = []
+  let logins = 0
+  const client = miniProgram({ ...config, bindingId: binding }, {
+    login: ({ success }) => success({ code: String(++logins) }),
+    request: ({ url, header, data, success }) => {
+      assert.equal(header["X-Cell-Session"], undefined)
+      if (url.endsWith("/applications")) {
+        assert.deepEqual(data, { binding_id: binding })
+        return success({ statusCode: 200, data: { registration_mode: "invite_only", binding_id: binding, items: [] } })
+      }
+      if (url.endsWith("/start")) {
+        starts.push(data.invite_code)
+        return success({ statusCode: 200, data: { binding_id: binding, state: String(starts.length) } })
+      }
+      assert.ok(url.endsWith("/complete"))
+      assert.equal(data.invite_code, undefined)
+      assert.equal(data.code, data.state)
+      const name = ["REGISTRATION_INVITE_REQUIRED", "REGISTRATION_INVITE_INVALID"][logins - 1]
+      if (name) return success({ statusCode: 409, data: { name }, header: { "x-request-id": "attempt" } })
+      success({ statusCode: 200, data: { session_token: session, account: { id: 1 } } })
+    },
+  })
+  assert.equal((await client.auth("applications")).registration_mode, "invite_only")
+  await assert.rejects(client.login(), { code: "REGISTRATION_INVITE_REQUIRED", requestId: "attempt" })
+  await assert.rejects(client.auth("account"), { status: 401 })
+  await assert.rejects(client.login({ invite_code: "old" }), { code: "REGISTRATION_INVITE_INVALID" })
+  assert.deepEqual(await client.login({ invite_code: "fresh" }), { id: 1 })
+  assert.deepEqual(starts, [undefined, "old", "fresh"])
+  assert.equal(logins, 3)
+})
+
+test("browser takes the registration code once and preserves navigation state", t => {
+  const location = new URL(config.origin + "/login?return=home#invite=one%2Btwo&tab=login")
+  const state = { route: "login" }
+  globalThis.window = { location, history: { state, replaceState(value, _, href) {
+    assert.equal(value, state)
+    location.href = href
+  } } }
+  t.after(() => { delete globalThis.window })
+  assert.equal(takeRegistrationInvite(), "one+two")
+  assert.equal(location.href, config.origin + "/login?return=home#tab=login")
+  assert.equal(takeRegistrationInvite(), undefined)
+  location.hash = "#operation=resume&invite=another"
+  assert.equal(takeRegistrationInvite(), "another")
+  assert.equal(location.hash, "#operation=resume")
+  location.hash = "#invite=last"
+  assert.equal(takeRegistrationInvite(), "last")
+  assert.equal(location.hash, "")
+})
+
 test("Web server requires a trusted POST and binds the callback to HttpOnly cookies", async () => {
   const handle = webHandler(config, async (url, options) => {
     assert.equal(options.redirect, "error")
-    if (url.endsWith("/start"))
+    if (url.endsWith("/start")) {
+      assert.equal(JSON.parse(options.body).invite_code, "sample")
       return Response.json({ authorization_url: "https://accounts.example", binding: "nonce", state: "state", binding_id: binding })
+    }
     if (url.endsWith("/complete")) {
       assert.equal(JSON.parse(options.body).binding, "nonce")
+      assert.equal(JSON.parse(options.body).invite_code, undefined)
       return Response.json({ session_token: session, account: { id: 1 }, session: { expires_at: new Date(Date.now() + 60000) } })
     }
     assert.equal(options.headers["x-cell-session"], session)
@@ -60,8 +114,10 @@ test("Web server requires a trusted POST and binds the callback to HttpOnly cook
     handle(new Request(config.origin, { method: "POST", headers: { origin, cookie, "x-cell-intent": "app" },
       body: JSON.stringify({ action, data }) }))
   assert.equal((await post("start", {}, "", "https://other.example")).status, 403)
-  const start = await post("start")
+  const start = await post("start", { invite_code: "sample" })
+  assert.deepEqual(await start.json(), { authorization_url: "https://accounts.example" })
   const flow = start.headers.get("set-cookie").split(";")[0]
+  assert.doesNotMatch(flow, /sample/)
   assert.equal((await post("complete", { state: "wrong" }, flow)).status, 403)
   const result = await post("complete", { state: "state", code: "code" }, flow)
   assert.deepEqual(await result.json(), { account: { id: 1 } })
@@ -69,6 +125,47 @@ test("Web server requires a trusted POST and binds the callback to HttpOnly cook
   assert.match(cookie, /^__Host-cell_app_.*; Secure; HttpOnly; Path=\/; SameSite=Lax/)
   assert.equal((await post("account", {}, cookie.split(";")[0])).status, 200)
   assert.equal((await post("account", {})).status, 401)
+})
+
+test("Web discovery and fresh login attempts preserve registration errors", async () => {
+  const starts = []
+  const errors = ["REGISTRATION_INVITE_REQUIRED", "REGISTRATION_INVITE_INVALID", "REGISTRATION_CLOSED"]
+  const handle = webHandler({ ...config, bindingId: binding }, async (url, options) => {
+    assert.equal(options.headers["x-cell-session"], undefined)
+    const body = JSON.parse(options.body)
+    if (url.endsWith("/applications")) {
+      assert.deepEqual(body, { binding_id: binding })
+      return Response.json({ registration_mode: "invite_only", binding_id: binding, items: [] })
+    }
+    if (url.endsWith("/start")) {
+      starts.push(body.invite_code)
+      return Response.json({ authorization_url: "https://accounts.example", binding: "nonce",
+        binding_id: binding, state: String(starts.length) })
+    }
+    assert.ok(url.endsWith("/complete"))
+    assert.equal(body.code, "oauth-" + body.state)
+    assert.equal(body.invite_code, undefined)
+    const name = errors[starts.length - 1]
+    return Response.json({ name }, { status: 409, headers: { "x-request-id": "attempt" } })
+  })
+  let cookie = ""
+  const client = webClient("/api/auth", async (path, options) => {
+    const res = await handle(new Request(config.origin + path, {
+      ...options, headers: { ...options.headers, origin: config.origin, cookie },
+    }))
+    cookie = res.headers.get("set-cookie")?.split(";")[0] || ""
+    return res
+  })
+  assert.equal((await client.auth("applications")).registration_mode, "invite_only")
+  await assert.rejects(client.auth("start", { intent: "bind", invite_code: "sample" }), { status: 400 })
+  for (const [i, invite_code] of [undefined, "old", "fresh"].entries()) {
+    const state = String(i + 1)
+    await client.auth("start", { invite_code })
+    const complete = () => client.auth("complete", { code: "oauth-" + state, state })
+    await assert.rejects(complete(), { code: errors[i], status: 409, requestId: "attempt" })
+    await assert.rejects(complete(), { status: 403 })
+  }
+  assert.deepEqual(starts, [undefined, "old", "fresh"])
 })
 
 test("pending logout clears local sessions without confirming a remote revoke", async () => {

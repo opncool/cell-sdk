@@ -27,6 +27,38 @@ If your application already has a trusted transport, pass its authenticated
 `(action, data) => Promise<result>` function to `workspaceClient(auth)`. It must
 reject failed and pending operations. Use a separate client per signed-in user.
 
+## Registration invitations
+
+Before login, both clients support `const { registration_mode } = await client.auth("applications")`.
+Show an optional code field for `invite_only`. Existing users can sign in under
+all three modes (`open`, `closed`, `invite_only`). Identity checks the current
+policy when creating an account. Workspace membership requires a separate invitation.
+
+On a Web login page, serve `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+Call `takeRegistrationInvite()` before loading analytics. It removes only `invite`
+from the URL fragment. Forward a supplied code even if the cached policy says
+`open` or `closed`.
+Keep the code in memory only. Exclude it from logs, redirects and return URLs.
+
+```js
+import { takeRegistrationInvite, webClient } from "./identity.mjs"
+const input = document.querySelector("#invite")
+input.value = takeRegistrationInvite() ?? ""
+const client = webClient("/api/identity")
+
+async function signIn() {
+  const invite_code = input.value.trim() || undefined
+  const { authorization_url } = await client.auth("start", { invite_code })
+  location.assign(authorization_url)
+}
+```
+
+In a Mini Program, call `await client.login({ invite_code })`. Both clients send
+the code only when starting login. If `error.code` is `REGISTRATION_INVITE_REQUIRED`
+or `REGISTRATION_INVITE_INVALID`, let the user enter a code and start a fresh
+login. Each attempt needs a new provider authorization code. For
+`REGISTRATION_CLOSED`, explain that new registrations are paused.
+
 ## Workspace methods
 
 An application user can belong to several teams. Each team has one owner. Members

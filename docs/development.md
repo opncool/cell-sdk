@@ -2,7 +2,7 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](#managed-resources).
 
-This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.16.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
+This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.17.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
 
 <a id="first-cell"></a>
 
@@ -28,9 +28,11 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolch
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-**Match the CLI to the SDK.** This guide covers [v0.16.0](https://github.com/opncool/cell-sdk/releases/tag/v0.16.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
+**Match the CLI to the SDK.** This guide covers [v0.17.0](https://github.com/opncool/cell-sdk/releases/tag/v0.17.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
 
-**Upgrading to v0.16.0.** Update the CLI and SDK together and restart `cell dev`. For [managed resources](#managed-resources), create document collections with an optional description, remove document schemas and use Tables for indexed queries. Use `kv().get()` for values or `kv().get_entry()` for metadata. Back up existing local data before resetting `.cell/resources` if the CLI reports that the local store needs a reset.
+**Upgrading to v0.17.0.** Update the CLI and SDK together. For invite-only registration, update your web or Mini Program sign-in flow to [accept invitation codes](#registration-invitations). Existing users can sign in without a code.
+
+**From versions before v0.16.0.** For [managed resources](#managed-resources), create document collections with an optional description, remove document schemas and use Tables for indexed queries. Use `kv().get()` for values or `kv().get_entry()` for metadata. Back up existing local data before resetting `.cell/resources` if the CLI reports that the local store needs a reset.
 
 **From versions before v0.15.0.** Update the CLI and SDK together and restart `cell dev`. Remove the old `execution` field from `cell.json`. Existing projects can omit `shared_safe` for a fresh instance per request. Before enabling [safe instance sharing](#shared-safe), check that overlapping requests keep their state separate. Rebuild, test and redeploy your Wasm.
 
@@ -107,7 +109,7 @@ MCP can reject arguments that violate the tool's `inputSchema` before your handl
 
 ### Deploy to Cell Cloud (optional)
 
-**Sign in and authorize the CLI.** Once you're ready to deploy, open the [Cell sign-in page](https://cell.cool/app/login) and sign in with Google. The first sign-in creates your account. An empty list of Spaces in the console is normal for a new account. If you're using a coding agent, approve the deployment first and complete sign-in yourself. Enter passwords and verification codes only in the browser.
+**Sign in and authorize the CLI.** Once you're ready to deploy, open the [Cell sign-in page](https://cell.cool/app/login) and sign in with Google. If you are new to Cell, enter an invitation code when the sign-in page asks for one. Existing users can sign in without a code. An empty list of Spaces in the console is normal for a new account. If you're using a coding agent, approve the deployment first and complete sign-in yourself. Enter passwords and verification codes only in the browser.
 
 In a private terminal, return to the directory containing `my-cell.tar.gz`. Run these commands separately in Windows PowerShell 5.1. In a container or remote terminal without a browser, use `cell login --no-browser` in place of `cell login`. Leave the command running, open the authorization page in the browser where you signed in, check the account and CLI details, then approve access.
 
@@ -741,7 +743,7 @@ In `invoke --json`, `status` is the outer HTTP status, `business_status` is the 
 
 ## Add user sign-in to a Cell
 
-Version 0.16.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
+Version 0.17.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
 
 ```sh
 cell pack --manifest-dir examples/folio --output folio.tar.gz
@@ -750,6 +752,16 @@ cell deploy --space reader-demo --cell folio folio.tar.gz
 ```
 
 Sign in to the console with Google. Open **App identity** in your Space, create a Realm for readers, authorize this Space and set the binding as the default. Register a separate sign-in application for each client. Copy the instance UUID into `applicationId`. To select another binding, also supply `bindingId`. Only Realm administrators can change sign-in settings. Check the target, origin and callback before saving. Keep provider secrets, platform credentials and Space access secrets out of clients.
+
+<a id="registration-invitations"></a>
+
+### Registration invitations
+
+Before sign-in, call `client.auth("applications")` and read `registration_mode`. Under `invite_only`, show an optional code field for new readers. Existing readers can sign in under all three policies, including `closed`. A Realm owner can change the policy while a reader is signing in. Only a successful new registration under `invite_only` consumes a use.
+
+On the web, call `takeRegistrationInvite()` from `identity.mjs` as the page loads. It reads and removes only the `invite` parameter from the URL fragment. Keep the code in memory. Even if the cached policy says `open` or `closed`, send a supplied code with `client.auth("start", { invite_code })` or, in a Mini Program, `reader.login({ invite_code })`. Keep codes out of redirects, logs, storage and analytics. Serve the login page with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+
+For `REGISTRATION_INVITE_REQUIRED` or `REGISTRATION_INVITE_INVALID`, let the reader enter another code and start a fresh sign-in. For `REGISTRATION_CLOSED`, explain that new registrations are paused.
 
 ### A private bookshelf in a WeChat Mini Program
 
@@ -991,7 +1003,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.16.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.17.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"
@@ -1129,7 +1141,7 @@ curl --config "$CURL_CONFIG" --fail --get "$CELL_BASE/download" \
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.16.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
+`v0.17.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
@@ -1353,7 +1365,7 @@ For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 
 Use separate Spaces for mutually untrusted code. Use User data scope for private application accounts and Workspace data scope for teams. The host determines the Space independently of request parameters. The application must still authorize each user to access an order or download an invoice.
 
 ```rust
-// Pseudocode. See the working example above for v0.16.0 signatures.
+// Pseudocode. See the working example above for v0.17.0 signatures.
 use cell_sdk::{config, kv, tables, documents, files};
 
 let state = kv::standard();
@@ -1480,7 +1492,7 @@ Use Tables for structured data with uniqueness or relationship constraints. Reus
 
 #### Declare table names and constraints in Rust
 
-Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.16.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
+Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.17.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
 
 Each primary key, unique key or index accepts **1 to 16 fields** in declaration order. Encoded keys can occupy up to 1,500 bytes. Each table allows three indexes on Free and six on Pro or locally, including the primary key. Avoid adding an ordinary index whose fields duplicate another key or form its leading prefix. After a downgrade, existing indexes remain usable. Remove excess indexes before adding more.
 
@@ -2098,7 +2110,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.16.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.17.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 

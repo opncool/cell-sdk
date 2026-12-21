@@ -80,8 +80,8 @@ export function miniProgram(config, wx) {
     if (!session) fail(401)
     return session
   }
-  async function exchange(current) {
-    const start = await auth("start", target)
+  async function exchange(current, invite_code) {
+    const start = await auth("start", { ...target, invite_code })
     if (!start?.binding_id || (target.binding_id && start.binding_id !== target.binding_id)) fail(502)
     const code = await new Promise((resolve, reject) => wx.login({
       timeout: 10000, success: v => v.code ? resolve(v.code) : reject(new Error("Login cancelled")),
@@ -106,9 +106,9 @@ export function miniProgram(config, wx) {
     if (old) return auth("revoke", data, old)
   }
   const client = {
-    login() {
+    login({ invite_code } = {}) {
       if (!loginPromise) {
-        const attempt = exchange(generation).finally(() => {
+        const attempt = exchange(generation, invite_code).finally(() => {
           if (loginPromise === attempt) loginPromise = undefined
         })
         loginPromise = attempt
@@ -116,6 +116,7 @@ export function miniProgram(config, wx) {
       return loginPromise
     },
     async auth(action, data = {}) {
+      if (action === "applications") return auth(action, { binding_id: target.binding_id })
       if (!operations.includes(action)) throw new Error("Unknown action")
       const token = requireSession()
       if (currentLogout(action, data)) return logout(data)
@@ -182,11 +183,14 @@ export function webHandler(config, transport = fetch) {
         if (action !== "request") checkReceipt(res.status, body, action === "revoke" || action === "unbind")
         return body
       }
+      if (action === "applications")
+        return respond(await send(url.auth + action, { binding_id: target.binding_id }, false))
       if (action === "start") {
-        const { intent = "login", application_id = target.application_id, replace_id } = data
+        const { intent = "login", application_id = target.application_id, replace_id, invite_code } = data
         if (!applications.has(application_id) || !["login", "bind", "reauthenticate", "replace"].includes(intent) ||
+            (invite_code !== undefined && (intent !== "login" || typeof invite_code !== "string")) ||
             (intent === "replace") !== Boolean(replace_id)) return respond({}, 400)
-        const r = await send(url.auth + "start", { ...target, application_id, intent, replace_id }, intent !== "login")
+        const r = await send(url.auth + "start", { ...target, application_id, intent, replace_id, invite_code }, intent !== "login")
         if (!r?.state || !r.binding || !r.binding_id || !r.authorization_url ||
             (target.binding_id && r.binding_id !== target.binding_id)) fail(502)
         set(flow, encodeURIComponent(JSON.stringify([r.state, r.binding, r.binding_id, application_id, intent])), 300)
@@ -224,6 +228,18 @@ export function webHandler(config, transport = fetch) {
       return respond({ code: error.code, operation_id: error.operationId, workspaces: error.workspaces }, error.status || (error instanceof SyntaxError ? 400 : 502))
     }
   }
+}
+
+// Call on the login page before loading analytics or starting authorization.
+export function takeRegistrationInvite() {
+  const url = new URL(window.location.href)
+  const fragment = new URLSearchParams(url.hash.slice(1))
+  const code = fragment.get("invite")
+  if (code === null) return
+  fragment.delete("invite")
+  url.hash = fragment.toString()
+  window.history.replaceState(window.history.state, "", url.href)
+  return code || undefined
 }
 
 // Browser companion to webHandler. Post only to the application's own origin.
