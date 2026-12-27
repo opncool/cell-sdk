@@ -77,7 +77,7 @@ export interface CellError extends Error {
 }
 
 type Operation = { operation_id?: UUID }
-type Receipt<T> = Promise<T & { operation_id: UUID }>
+type Receipt<T> = Promise<T & { operation_id: UUID, phase: "done" }>
 /** Supply the version of the workspace the user reviewed. */
 type Revision = Operation & { expected_version: number }
 type Change = Pick<Workspace, "workspace_id" | "version">

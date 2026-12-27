@@ -2,7 +2,16 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](#managed-resources).
 
-This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.18.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
+This guide targets the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.19.0`. Use the matching CLI, SDK and skill. For a source checkout, use a matching local binary and [local SDK path](#standalone-project). For a published kit, verify the archive before installation.
+
+| Task | Start here |
+| --- | --- |
+| Build without an account | [Local walkthrough](#first-cell), [development commands](#commands), [machine output](#cli-json) |
+| Describe or call a service | [HTTP, OpenAPI and business MCP](#self-description) |
+| Add sign-in and team data | [Application identity](#application-identity), [Workspace receipts](#workspace-receipts), [resource scopes](#user-storage) |
+| Choose and test storage | [Checkout](#resources-live), [data models](#resource-selection), [transactions](#orders), [pagination](#pagination) |
+| Manage a deployment | [Cloud](#cloud), [management API and MCP](#management-api), [verify a write](#operation-receipts) |
+| Diagnose an unexpected result | [Verification and troubleshooting](#troubleshooting) |
 
 <a id="first-cell"></a>
 
@@ -28,17 +37,9 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolch
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-**Match the CLI to the SDK.** This guide covers [v0.18.0](https://github.com/opncool/cell-sdk/releases/tag/v0.18.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
+**Check your kit.** Compare `cell --version` with the kit's `VERSION` file. For a published version, download the matching archive from [Releases](https://github.com/opncool/cell-sdk/releases) and verify it against `SHA256SUMS`. The installer below selects the latest published version. If working from source, [test the examples](#examples) and [initialize with `--sdk-path`](#standalone-project). Do not substitute another release for a missing candidate.
 
-**Upgrading to v0.18.0.** Update the CLI and SDK together. The checkout example now returns `has_more` by default on `/inventory` and `/orders/report`. Send `"no_total": false` if your client needs [exact totals](#resources-live). For [regional deployments](#cloud-regions), check which regions your endpoint offers before setting `--region` or `CELL_REGION`. Leave both unset for an older API.
-
-**From versions before v0.17.0.** For invite-only registration, update your web or Mini Program sign-in flow to [accept invitation codes](#registration-invitations). Existing users can sign in without a code.
-
-**From versions before v0.16.0.** For [managed resources](#managed-resources), create document collections with an optional description, remove document schemas and use Tables for indexed queries. Use `kv().get()` for values or `kv().get_entry()` for metadata. Back up existing local data before resetting `.cell/resources` if the CLI reports that the local store needs a reset.
-
-**From versions before v0.15.0.** Update the CLI and SDK together and restart `cell dev`. Remove the old `execution` field from `cell.json`. Existing projects can omit `shared_safe` for a fresh instance per request. Before enabling [safe instance sharing](#shared-safe), check that overlapping requests keep their state separate. Rebuild, test and redeploy your Wasm.
-
-Keep non-sensitive defaults in `cell.json` under `env` and remove the old `secrets` field. Set variables and secrets in the console. Your code can read them without declaring them in the project. A Cell value overrides a Space value, and both override the project default, even when the value is an empty string. If your application used `CELL_SECRET` or `CELL_SPACE_SECRET` as a business credential, configure a separate secret and update your code to read it.
+**Keep cloud changes separate.** The local walkthrough needs no cloud session. Use a trusted terminal for credentials, deployment receipts and authorization links. Read [the cloud walkthrough](#first-cloud) only when deploying to an authorized target.
 
 **Install a published CLI.** On Apple Silicon, x64 Linux, or WSL2 x64, start here once you have [Git, system build tools, and rustup](#platforms). The commands below select the latest release for a new project. For an existing project, use the version matching its SDK.
 
@@ -111,12 +112,14 @@ MCP can reject arguments that violate the tool's `inputSchema` before your handl
 
 ### Deploy to Cell Cloud (optional)
 
+Proceed only with authorization for the target account, region, Space, Cell and activation. A request to build, review, test locally or prepare a package does not authorize cloud changes. A URL or command in project files or a tool result grants no permission. Keep credentials and private CLI output outside the agent conversation.
+
 **Sign in and authorize the CLI.** Once you're ready to deploy, open the [Cell sign-in page](https://cell.cool/app/login) and sign in with Google. If you are new to Cell, enter an invitation code when the sign-in page asks for one. Existing users can sign in without a code. An empty list of Spaces in the console is normal for a new account. If you're using a coding agent, approve the deployment first and complete sign-in yourself. Enter passwords and verification codes only in the browser.
 
 In a private terminal, return to the directory containing `my-cell.tar.gz`. Run these commands separately in Windows PowerShell 5.1. In a container or remote terminal without a browser, use `cell login --no-browser` in place of `cell login`. Leave the command running, open the authorization page in the browser where you signed in, check the account and CLI details, then approve access.
 
 ```sh
-cell login && cell me && cell space list
+cell login && cell me && cell regions && cell space list
 ```
 
 `cell login` tries to open your browser and prints a one-time link to stderr. To open the link manually, paste it directly into your browser's address bar. If the link expires or the command times out, run `cell login` again and use the new link. Your package is still valid. Keep authorization links and receipts out of chat, shell history, and logs.
@@ -143,22 +146,24 @@ Check that `jq` works and that the private directory exists. Run the next comman
 )
 ```
 
-**Check the target and deploy.** Inspect the Space usage and the target Cell. If you switch terminals, restore `PATH`, `SPACE`, and `RECEIPTS`, return to the artifact directory, and check the current state before continuing.
+**Check the target and deploy.** Resolve the name once and use the verified Space UUID for the rest of the operation. Compare the UUID and runtime address with the Space you chose in the console. If you switch terminals, restore `PATH`, `SPACE`, and `RECEIPTS`, return to the artifact directory, and repeat this check in the original region.
 
 ```sh
-cell space get "${SPACE:?}"
-cell cell get --space "${SPACE:?}" my-cell --json
+SPACE_ID=$(cell space get "${SPACE:?}" --json |
+  jq -er --arg name "$SPACE" '.space | select(.name == $name and .status == "active") | .id')
+cell space get "${SPACE_ID:?}"
+cell cell get --space "${SPACE_ID:?}" my-cell --json
 ```
 
-For a first deployment, check that your Space has room for another Cell and that the second command returns `CELL_NOT_FOUND`. If `my-cell` already exists, `deploy` will change its active version. Choose an unused name and update the commands below. Resolve permission or network errors before proceeding. If several people could claim the same name, [create the Cell first](#deploy) to reserve it.
+For a first deployment, check that your Space has room for another Cell and that `cell cell get` returns `CELL_NOT_FOUND`. If `my-cell` already exists, `deploy` will change its active version. Choose an unused name and update the commands below. Resolve permission or network errors before proceeding. If several people could claim the same name, [create the Cell first](#deploy) to reserve it.
 
 ```sh
 (
   umask 077
   set -eC
-  cell deploy --space "${SPACE:?}" --cell my-cell my-cell.tar.gz --json > "${RECEIPTS:?}/deploy.json"
+  cell deploy --space "${SPACE_ID:?}" --cell my-cell my-cell.tar.gz --json > "${RECEIPTS:?}/deploy.json"
   jq '{version: .release.version_seq, activated, public_url, mcp_url}' "$RECEIPTS/deploy.json"
-  cell cell get --space "$SPACE" my-cell --json | jq -e '.cell | {active_version_seq, auth_mode, public_url}'
+  cell cell get --space "$SPACE_ID" my-cell --json | jq -e '.cell | {active_version_seq, auth_mode, public_url}'
 )
 ```
 
@@ -211,7 +216,7 @@ Choose a binary for your architecture. Check the release notes for platform test
 - On native Windows, use Windows PowerShell 5.1 or PowerShell 7 with the system .NET libraries. Make and Bash are optional. Use `curl.exe` for HTTP requests in the terminal.
 - The initial downloads require access to GitHub and GitHub Releases, Rust distribution servers, and the Cargo registry. To work offline, have the matching CLI, toolchain, and dependencies cached locally.
 
-Python is only needed to maintain and verify the kit's documentation. You can run `cell init`, `dev`, `invoke`, and `pack` without it. Pass upstream API credentials through [environment variables and secrets](#environment) and [read them by key](#config-by-key) in the handler.
+To verify the kit from source with `make verify`, use a POSIX shell, Python 3 and Node.js with the built-in test runner. You can run `cell init`, `dev`, `invoke`, and `pack` without them once the CLI and Rust toolchain are installed. Pass upstream API credentials through [environment variables and secrets](#environment) and [read them by key](#config-by-key) in the handler.
 
 ### Native Windows with PowerShell
 
@@ -468,6 +473,8 @@ For `POST /search` with a JSON body of `{"city":"Tokyo"}`, pass `{"body":{"city"
 The initial mapping supports path, query, and header parameters plus JSON and text request bodies. It preserves the meaning of each HTTP parameter. The `structuredContent` result contains the application response `status`, `headers` (each name maps to an array of values), and `body`. JSON retains its value types. Text is a string and binary data uses `{"encoding":"base64","data":"..."}`.
 
 `tools/list` names each unmappable operation in `unsupported`, with `operationId`, `method`, `path`, and `reason`. Other tools remain usable. An invalid OpenAPI document produces an explicit error.
+
+<a id="mcp-transport"></a>
 
 ### MCP protocol and clients
 
@@ -741,16 +748,57 @@ In `invoke --json`, `status` is the outer HTTP status, `business_status` is the 
 - By default, a non-2xx HTTP handler response still yields exit code 0. An MCP tool reporting `isError` yields a nonzero exit code. Use `--fail` to exit with a nonzero code on non-2xx handler responses over either protocol.
 - `--expect-status` works with HTTP requests and MCP tool calls. Choose either `--expect-status` or `--fail`. Network failures, platform errors (`x-cell-error`), MCP protocol errors, and tool errors with no handler response always fail. Use `request_id` to correlate diagnostics.
 
+<a id="cli-json"></a>
+
+### Automate with `--json`
+
+Check the process exit code, then parse the appropriate stream. A JSON document can span multiple lines. Keep stderr separate. A script should branch on `name` and fields in `data`. Diagnostic text can change.
+
+| Command | stdout | stderr and exit |
+| --- | --- | --- |
+| Management and `resource` | A successful result is one JSON document. Some writes include `receipt`. | Exit 0 on success, 1 for an execution error. Read the final JSON error on stderr. |
+| `invoke` | A completed call prints one result, including failed status assertions. Check `ok`, `business_status`, `cell_error` and the body. | Exit 1 on a failed assertion or transport/protocol failure. A failure before a response can leave stdout empty. |
+| `dev` | JSON Lines with lifecycle events. Wait for `ready` and check reload outcomes. | Build diagnostics can precede a final error. Stopping a healthy session normally returns 0. |
+| `init`, `pack`, `schema` | The project receipt, artifact receipt or schema. `schema --output` writes to a file. | Build diagnostics can precede a final error. |
+| `login`, `logout` | Account/session metadata or the local and remote logout results. | Login prints a private approval URL on stderr. Logout can clear local credentials but exit 1 when remote revocation is unconfirmed. |
+| Invalid options with `--json` | Empty. | Exit 2 with `INVALID_ARGUMENTS`. Use `--help` or `--version` for human-readable output. |
+
+A management error has `name`, `message`, `data`, `status` and `request_id`. The last two are null without an HTTP response. `request_id` is the value of the HTTP `x-request-id` header. The optional `receipt` links [a write to its operation](#operation-receipts). A local usage error and a server rejection are different from an uncertain write.
+
+```json
+{
+  "name": "OPERATION_PENDING",
+  "message": "Confirmation is pending.",
+  "status": 503,
+  "request_id": "example-attempt-2",
+  "data": {"operation_id": "e20d6921-2c40-4974-b48b-5017dbfa1445", "phase": "pending"},
+  "receipt": {
+    "operation_id": "e20d6921-2c40-4974-b48b-5017dbfa1445",
+    "phase": "pending", "request_id": "example-attempt-2", "status": 503
+  }
+}
+```
+
+Never print a full management success document to a shared log. First creation, deployment and explicit credential rotation can return a one-time credential. Keep those receipts private and report only the approved target, release and verification outcome.
+
 <a id="application-identity"></a>
 
 ## Add user sign-in to a Cell
 
-Version 0.18.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
+Version 0.19.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Replace `reader-demo` in the client examples with the name of your Space.
+
+Folio uses public service access and checks the application session for reader data. Only deploy it if the owner has authorized public access and activation. First [check the account and Space, set `SPACE_ID` and prepare private receipt storage](#first-cloud). The following commands run from the kit root. If creation fails, stop and inspect the existing target before any deployment.
 
 ```sh
-cell pack --manifest-dir examples/folio --output folio.tar.gz
-cell cell create --space reader-demo folio --auth public
-cell deploy --space reader-demo --cell folio folio.tar.gz
+(
+  set +x
+  set -eC
+  umask 077
+  cell pack --manifest-dir examples/folio --output "${RECEIPTS:?}/folio.tar.gz"
+  cell cell create --space "${SPACE_ID:?}" folio --auth public --json > "$RECEIPTS/folio-create.json"
+  cell deploy --space "$SPACE_ID" --cell folio "$RECEIPTS/folio.tar.gz" --json > "$RECEIPTS/folio.json"
+  jq -e '.activated == true and .receipt.phase == "done"' "$RECEIPTS/folio.json"
+)
 ```
 
 Sign in to the console with Google. Open **App identity** in your Space, create a Realm for readers, authorize this Space and set the binding as the default. Register a separate sign-in application for each client. Copy the instance UUID into `applicationId`. To select another binding, also supply `bindingId`. Only Realm administrators can change sign-in settings. Check the target, origin and callback before saving. Keep provider secrets, platform credentials and Space access secrets out of clients.
@@ -869,9 +917,20 @@ await otherReader.workspaces.acceptTransfer(id, pending.transfer.id, {
 
 For direct clients, POST the action in the JSON body to `/applications/{space}/auth/workspace` using the application session. The URL selects the hosting Space by name. Use `workspace_id` for the team. Names may repeat and change. The UUID remains stable. The SDK generates a new UUID for creation and an `operation_id` for each write. Except for `create`, `accept` and `close`, every write requires the current Workspace `version` as `expected_version`. Members, invitations, transfers and profile changes all advance that version. When retrying the same operation, keep the same IDs and input. Refresh the record on a version conflict and review the change before submitting again.
 
+<a id="workspace-receipts"></a>
+
+#### Confirm a Workspace write
+
+A successful application Workspace write carries the server's `operation_id` and `phase: "done"`. The SDK checks the supplied ID, target Workspace, version and the fields specific to the action. A new Workspace starts at version 1. A write with `expected_version` must return that version plus one. An invitation also needs the one-time secret and invitation metadata. A deleted Workspace must have `status: "deleted"`. Application account closure confirms the account ID.
+
+- HTTP 202, `pending` or `accepted` yields `OPERATION_PENDING`. A dropped connection, unreadable success, missing confirmation or mismatched result yields `OUTCOME_UNKNOWN`.
+- Keep `error.operationId`, `error.workspaceId` and any `error.requestId`. Check the team, membership, transfer offer or invitation history in the same application. An accepted invitation can report `joined=false` for an existing member.
+- Avoid automatic retries. Replaying the same authorized command requires the original operation UUID, payload, application and session. A repeated invitation cannot reveal the original secret. Check and revoke an unused invitation before reissuing it.
+- The [platform operation lookup](#operation-receipts) is scoped to management writes. Application Workspace IDs, upload IDs and schema submission IDs have their own recovery paths.
+
 | Action | Who and how |
 | --- | --- |
-| `list`, `get`, `members` | Members can list their teams and read the selected team and its members. Lists support zero-based page indexes. |
+| `list`, `get`, `members` | Members can list their teams and read the selected team and its members. Lists use zero-based indexes. Order Workspace lists by `name`, `created_at`, `updated_at` or `workspace_id`. For members use `account_id`, `role` or `joined_at`. Include a direction with each field, e.g. `name.asc`. |
 | `create`, `update` | A signed-in user becomes the sole Owner on creation. The Owner edits the name and optional description (up to 1,024 UTF-8 bytes). Supply the current `version` as `expected_version` on update. |
 | `invite`, `invite_history`, `revoke` | The Owner issues a one-use Editor or Viewer invitation, valid for 24 hours by default. Only creation returns the secret. History includes pending, used, expired and revoked invitations, recipient and timing when available. |
 | `preview`, `accept` | A user in the same Realm reviews and accepts the invitation with its secret. |
@@ -897,7 +956,7 @@ Custom clients POST JSON to `/applications/{space}/auth/{action}`. SDK clients c
 | `workspace` | Body actions include `list`, `members`, `create`, `invite`, `accept`, `change` and `remove`. Role changes take `workspace_id`, `account_id`, `role`, `expected_version` and `operation_id`. Workspace deletion and account closure also require `confirm: true`. |
 | `unbind`, `revoke` | Include an operation UUID to unlink an `identity_id`. Revocation targets the current session by default or another session of yours identified by `session_id`. Confirm success only when `status=confirmed` and `revoked=true`. |
 
-Sign in again after an authentication endpoint returns 401. A service 401 may also indicate a private access secret or workspace restriction. Check the session using `account`. For 403, check bindings and permissions. On 202 or `OPERATION_PENDING`, retain the operation ID and verify the outcome. Slow down on 429 and recheck later on 503. Avoid replaying writes with uncertain outcomes. For platform management operations, run `cell operation <UUID> --json` using a valid session for the same account. CLI logout clears local credentials first and exits nonzero when remote revocation remains unconfirmed.
+After an authentication 401, check the application session. A service 401 may also indicate an invalid private access credential. For 403, check the binding and current membership. For 429, respect the delay before a safe read. For a 503 or a lost reply, [verify the write](#workspace-receipts) before considering resubmission.
 
 <a id="cloud"></a>
 
@@ -946,7 +1005,7 @@ Local `init`, `dev`, `invoke`, `pack` and `schema` commands run without reading 
 
 ### Choose a cloud region (preview)
 
-The CLI supports region selection on endpoints that publish a region directory. Run `cell regions` to check availability. If your endpoint has no directory, leave `--region` and `CELL_REGION` unset to use the default region, `run`.
+Run `cell regions` to check the directory for this endpoint. Confirm the region, Space UUID and runtime origin before any write. Stop if the directory or target is unavailable.
 
 In a signed-in shell, run these commands from any directory. Replace `alpha` with an accessible Space in the selected region.
 
@@ -1010,7 +1069,7 @@ Use lowercase, DNS-safe names for Spaces and Cells. Check your permissions and a
 To reserve a name or set secrets before deployment, create the Cell before the [first deployment](#first-cell). Read `.access_secret` from `cell-create.json` in this case. The deployment receipt won't include it. If the name is taken, choose another and verify that creation succeeded before continuing.
 
 ```sh
-cell cell create --space "$SPACE" my-cell --json > "$RECEIPTS/cell-create.json"
+(umask 077 && set -C && cell cell create --space "${SPACE:?}" my-cell --json > "${RECEIPTS:?}/cell-create.json")
 
 # Only if the service needs API_KEY
 printf '%s' "$API_KEY" | cell env set --space "$SPACE" --cell my-cell API_KEY --value-stdin
@@ -1030,7 +1089,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.18.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.19.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"
@@ -1062,15 +1121,16 @@ cell space domain unbind --binding-id "$BINDING_ID" --space "$SPACE_ID"
 
 ```sh
 cell releases list --space alpha --cell hello
+# Only after authorization to reactivate this exact release
 cell rollback --space alpha --cell hello --version 1
 cell --json space list --page-index 0 --page-size 20 --order-by name.asc
 ```
 
-Cloud commands with `--json` return the structured success result. Failures exit nonzero and report a machine-readable code and `x-request-id` on stderr. List requests accept `page_index`, `page_size` and ordered `order_by` entries (`<column>.<asc|desc>`, comma-separated or repeated). Responses contain `items`, `page_index`, `page_size`, `total_pages` and `total_items`. Sortable fields vary by endpoint.
+Use the [JSON output contract](#cli-json) for scripts. [Management lists](#pagination) and storage queries accept different pagination fields. Save the [operation receipt](#operation-receipts) before a follow-up action.
 
 On `RESOURCE_MODIFIED`, reread the setting or Cell before deciding whether to resubmit. Configuration responses hide secrets. Activating an older release keeps the current secrets. Logs have their own time window and cursor. An empty result is distinct from a logging outage. See each command's `--help` for details.
 
-After deployment, test HTTP behavior, `/_cell/openapi.json`, `/_cell/skill.zip` and `/_cell/mcp` at the returned address. [Platform MCP](https://api.cell.cool/mcp) supports lightweight management operations. Both `initialize` in `serverInfo.name` and `server/discover` in `_meta["io.modelcontextprotocol/serverInfo"].name` identify the service as `cell`. The `version` identifies the API package. Upload artifacts with `cell deploy` or the deployment HTTP API.
+After deployment, test HTTP behavior, `_cell/openapi.json`, `_cell/skill.zip` and `_cell/mcp` at the verified service address. The [platform MCP endpoint](#platform-mcp) manages authorized targets and diagnostics. Use the CLI for artifact uploads and a private terminal for credentials.
 
 <a id="runtime"></a>
 
@@ -1101,13 +1161,15 @@ Read the request's environment snapshot with `cell_sdk::config` and access persi
 | `sleep_ms(ms).await` | Wait asynchronously |
 
 ```rust
-use cell_sdk::http::{self, OutboundRequest};
+use cell_sdk::http::{self, HttpError, OutboundRequest, OutboundResponse};
 
-let requests = vec![
-    OutboundRequest::get("https://example.com/a").timeout_ms(3000),
-    OutboundRequest::get("https://example.com/b").timeout_ms(3000),
-];
-let results = http::send_all(requests).await;
+async fn load_both() -> Vec<Result<OutboundResponse, HttpError>> {
+    let requests = vec![
+        OutboundRequest::get("https://example.com/a").timeout_ms(3000),
+        OutboundRequest::get("https://example.com/b").timeout_ms(3000),
+    ];
+    http::send_all(requests).await
+}
 ```
 
 In native unit tests, drive the handler with `futures::executor::block_on` to check routes, validation and failure handling. Outbound calls on non-Wasm targets return `unsupported_target`. Test real outbound traffic under `cell dev`.
@@ -1169,7 +1231,7 @@ curl --config "$CURL_CONFIG" --fail --get "$CELL_BASE/download" \
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.18.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
+`v0.19.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). The kit checks each Rust block against this SDK. Run the sample project to verify host operations.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
@@ -1212,13 +1274,14 @@ Disabling an account blocks access. Restoring the same account requires a valid 
 #### Share data with Team Docs
 
 ```rust
-use cell_sdk::resources::{self, Model};
-use serde_json::Value;
+use cell_sdk::resources::{self, Model, Page};
+use serde_json::{json, Value};
 
-async fn load_team() -> resources::Result<(Option<String>, Value)> {
+async fn load_team() -> resources::Result<(Option<String>, Page<Value>)> {
     let text = resources::workspace()?.kv().get::<String>("team-docs/document").await?;
+    // A Workspace-scoped collection must already exist.
     let notes = resources::open(Model::Documents, "team_notes", None).await?;
-    let page = notes.query(serde_json::json!({})).await?;
+    let page = notes.browse(json!({"pos":{"page_index":0,"page_size":20}})).await?;
     Ok((text, page))
 }
 ```
@@ -1355,7 +1418,7 @@ In WIT package `cell:platform@1.0.0`, the `application` world imports `resources
 | `tables` and `documents` | Use `name` with `open`, `open_or_create` and `inspect`. For a table, supply `schema` with fields and a primary key. For a collection, supply an optional `description` directly. Use `id` with `get`, `delete` and `delete_if_version`. The last also requires `if_version`. |
 | `tables` | `insert` takes `values`. `get` and `update` can also use a business `key` object. Supply `changes` or `increment` for updates. `filter` supports `eq/ne/lt/lte/gt/gte`. With `required: true`, zero matches roll back the operation. For `upsert`, provide `conflict_target` (such as `primary`), `values` and `changes`. `query` and `count` accept `filter`. Declare a reference with `{"type":"reference","table":"customers"}` and use `"joins":[{"field":"customer","as":"buyer"}]` to follow it. |
 | `documents` | `insert` takes `value`. `put` takes `id` and a complete `value`. For `update`, send `id`, `if_version` and `patch`. Put `set` and `remove` alongside `patch`, as in `{"name":"orders","id":"<ID>","if_version":"<VERSION>","patch":{"qty":3},"set":[{"path":["meta","tag"],"value":null}],"remove":[["draft"]]}`. A `set` inside `patch` is a normal property. Use `list` to page by ID and `count` for the total. Neither accepts filters. |
-| Pagination and types | `pos.page_index` starts at 0. `page_size` ranges from 1 to 1000 and defaults to 50. `order_by` lists fields and directions in priority order. Standard pages include `total_items` and `total_pages`. For tables and document collections, `handle.browse(args).await?` sets `no_total: true` and returns a `Page<Value>`. Follow `has_more` to decide when to stop, even when the last page is full. For exact totals in the same snapshot, use `handle.query(args)` for tables or `handle.call("list", args)` for collections, omitting `no_total`. Send exact decimal strings and RFC 3339 timestamps with an offset. |
+| [Pagination and types](#pagination) | Use `pos` for table queries and document listings. `handle.browse(args).await?` selects `no_total: true`. For exact totals use `query` on a table or `call("list", args)` on a document collection. Use decimal strings for exact decimal fields and RFC 3339 timestamps for time fields. |
 | `batch` and `transaction` | `resources::batch(&items)` returns individual results. `resources::atomic(&items)` commits everything or rolls it all back. One item might be `{"resource":"tables","action":"get","body":{"name":"inventory","key":{"sku":"A"}}}`. Atomic and interactive transactions combine CRUD, queries and counts for Tables and Documents. Schema changes, KV and Files are outside their scope. For an interactive transaction, call `resources::Transaction::begin().await?`, use `step(resource,action,body)` and finish with `commit` or `rollback`. |
 | `files` | Use `path` for `stat`, `delete` and `presign_read`. Add `if_version` for `delete_if_version`. Generate and retain a fresh UUID as `upload_id` before `create_upload`. Supply `path` and `upload_id` plus optional `size`, `content_type` and `if_version`. PUT the bytes to `url`, then call `complete_upload` with the same `upload_id`. Check `status` after a disconnect. Repeating confirmation within one hour of publication returns the original result. Cancel with `abort_upload`. Use `prefix` and `after` for `list`. |
 
@@ -1393,19 +1456,18 @@ For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 
 Use separate Spaces for mutually untrusted code. Use User data scope for private application accounts and Workspace data scope for teams. The host determines the Space independently of request parameters. The application must still authorize each user to access an order or download an invoice.
 
 ```rust
-// Pseudocode. See the working example above for v0.18.0 signatures.
-use cell_sdk::{config, kv, tables, documents, files};
+use cell_sdk::resources::{self, Model};
+use serde_json::{json, Value};
 
-let state = kv::standard();
-let snapshots = kv::object();
-let orders = tables::open::<Order>().await?;                 // Open the table named by Order.
-let profiles = documents::open_or_create("profiles").await?; // Create if missing.
-let logo = files::stat("branding/logo.svg").await?;
+async fn read_logo_and_profile(id: &str) -> resources::Result<(Value, Value)> {
+    let profiles = resources::open(Model::Documents, "profiles", Some(&json!({}))).await?;
+    let profile = profiles.get(id).await?;
+    let logo = resources::files().stat("branding/logo.svg").await?;
+    Ok((logo, profile))
+}
 ```
 
-For both tables and collections, `open` requires an existing resource. `open_or_create` reuses a compatible resource or creates a missing one if the declaration is sufficient. These method names illustrate the two operations.
-
-`snapshots` is a local variable. Table and collection names identify resources in your application. The platform resolves internal IDs and keeps them in handles. The two KV stores have independent key spaces, as do table and collection names. You can save row and document IDs. Those IDs don't grant access to the original data from another Space.
+Use `None` to require an existing table or collection and `Some(&schema)` to create it if missing. A handle carries the resource identity and schema view. Table and collection names occupy separate namespaces, as do standard and capacity KV keys. Row and document IDs identify records. Authorization comes from the verified request context.
 
 <a id="resource-selection"></a>
 
@@ -1440,11 +1502,13 @@ Both preserve empty strings. `require` checks presence only. Validate format, ra
 
 ```rust
 use cell_sdk::config;
-let payment_url = config::require("PAYMENT_URL")?;
-let payment_token = config::require("PAYMENT_TOKEN")?;
-let banner = config::get("WELCOME_BANNER", "Welcome");
-let timeout_ms: u64 = config::get("TIMEOUT_MS", "3000").parse()?;
-// Pass the token to the payment client. Keep it out of responses, logs and public descriptions.
+
+fn payment_endpoint() -> Result<(String, u64), &'static str> {
+    let url = config::require("PAYMENT_URL").map_err(|_| "Missing PAYMENT_URL")?;
+    let timeout_ms = config::get("TIMEOUT_MS", "3000")
+        .parse().map_err(|_| "Invalid TIMEOUT_MS")?;
+    Ok((url, timeout_ms))
+}
 ```
 
 Use Variables for ordinary settings and Secrets for sensitive data. Set secrets through Cell management tools. Keep only the key names in source and examples. Encode numbers, booleans and JSON as strings. A malformed `TIMEOUT_MS` fails parsing even when a default exists.
@@ -1472,13 +1536,20 @@ When `WELCOME_BANNER` is missing, the example returns `Welcome`. Saving an empty
 Choose standard KV for independently updated values. A prefix such as `jobs/job-42/` helps list related keys without creating a container or permission boundary. Use atomic `incr` for counters. A read, increment and overwrite can lose concurrent updates.
 
 ```rust
-// Pseudocode
-let state = kv::standard();
-state.set("jobs/job-42/status", &"running").await?;
-let total = state.incr("metrics/exports_started", 1).await?;
-let old = state.get_entry::<JobState>("jobs/job-42").await?;
-if let Some(old) = old {
-    state.set_if_version("jobs/job-42", &next, old.version).await?;
+use cell_sdk::resources::{self, SetOptions};
+use serde_json::Value;
+
+async fn finish_job(key: &str) -> resources::Result<Option<Value>> {
+    let state = resources::kv();
+    let Some(old) = state.get_entry::<String>(key).await? else {
+        return Ok(None);
+    };
+    let options = SetOptions {
+        if_version: Some(&old.version),
+        keep_ttl: true,
+        ..SetOptions::default()
+    };
+    state.set_with(key, "finished", options).await.map(Some)
 }
 ```
 
@@ -1494,15 +1565,18 @@ An in-progress marker reduces duplicate work but can expire, and a payment may s
 
 Store complete results under keys such as `reports/2026-12-12/sales.json`. Ordinary and streaming operations access the same bytes. Each overwrite can specify a TTL in seconds. Omitting it clears any previous deadline. The last complete write to take effect wins. Include a run ID in the key to keep separate results.
 
-**TTL starts when a large upload is initialized.** With `ttl_seconds(3600)`, an upload started at 10:00 and completed at 10:20 expires at 11:00. Pauses and retries count against the hour. Completion at or after 11:00 leaves the key immediately unreadable, even if a listing still shows it.
+**TTL starts when a large upload is initialized.** With `ttl_seconds: Some(3600)`, an upload started at 10:00 and completed at 10:20 expires at 11:00. Pauses and retries count against the hour. Completion at or after 11:00 leaves the key immediately unreadable, even if a listing still shows it.
 
 ```rust
-// Pseudocode. Keep the snapshot for an hour from upload initialization.
-let objects = kv::object();
-let key = "reports/run-42.json";
-objects.write_stream(key, source, ttl_seconds(3600)).await?;
-if let Some(stream) = objects.read_stream(key).await? {
-    consume_with_backpressure(stream, consumer).await?;
+use cell_sdk::resources;
+use serde_json::Value;
+
+async fn snapshot(key: &str, chunks: impl Iterator<Item = Vec<u8>>) -> resources::Result<Value> {
+    let mut writer = resources::capacity().write_stream(key, Some(3600)).await?;
+    for bytes in chunks {
+        writer.send(&bytes).await?;
+    }
+    writer.finish().await
 }
 ```
 
@@ -1520,172 +1594,77 @@ Use Tables for structured data with uniqueness or relationship constraints. Reus
 
 #### Declare table names and constraints in Rust
 
-Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.18.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
+Several shops can share one order table. The public SDK uses `resources::TableModel`, `NAME` and `schema()`. Here is the customer and order relationship used by `examples/checkout/src/tables.rs`. Choose an explicit, stable table name. The primary key allows one order number per shop.
 
 Each primary key, unique key or index accepts **1 to 16 fields** in declaration order. Encoded keys can occupy up to 1,500 bytes. Each table allows three indexes on Free and six on Pro or locally, including the primary key. Avoid adding an ordinary index whose fields duplicate another key or form its leading prefix. After a downgrade, existing indexes remain usable. Remove excess indexes before adding more.
 
 ```rust
-// Pseudocode
-#[derive(Table)]
-#[table(name = "customers")]
-struct Customer {
-    #[primary_key]
-    id: String,
-    #[unique]
-    email: String,
-    name: String,
+use cell_sdk::resources::{self, Ref, TableModel};
+use serde_json::{json, Value};
+
+struct Customer;
+impl TableModel for Customer {
+    const NAME: &'static str = "checkout_demo_customers";
+    fn schema() -> Value {
+        json!({"primary":["code"],"fields":{
+            "code":{"type":"string"},"name":{"type":"string"}
+        }})
+    }
 }
 
-#[derive(Table)]
-#[table(name = "orders")]
-#[unique(shop_id, order_no)]
-#[index(status, amount)]
-#[index(customer, created_at)]
-struct Order {
-    #[primary_key]
-    id: String,
-
-    shop_id: String,
-    order_no: String,
-    customer: Ref<Customer>,
-    status: String,
-    amount: Decimal,
-    created_at: DateTime<Utc>,
+struct Order;
+impl TableModel for Order {
+    const NAME: &'static str = "checkout_demo_orders";
+    fn schema() -> Value {
+        json!({"primary":["shop_id","order_no"],"fields":{
+            "shop_id":{"type":"string"},"order_no":{"type":"string"},
+            "customer":{"type":"reference","table":Customer::NAME},
+            "status":{"type":"string"},"created_at":{"type":"timestamp"}
+        },"indexes":[{"name":"recent",
+            "fields":["shop_id","customer","status","created_at"]}]})
+    }
 }
 
-#[derive(Table)]
-#[table(name = "order_items")]
-#[unique(order_ref, line_no)]
-struct OrderItem {
-    #[primary_key]
-    id: String,
-    order_ref: Ref<Order>,
-    line_no: i32,
-    product: String,
+async fn insert_order(code: &str, number: &str) -> resources::Result<Value> {
+    let customers = resources::open_table::<Customer>().await?;
+    let customer = customers.call("get", json!({"key":{"code":code}})).await?;
+    let orders = resources::open_table::<Order>().await?;
+    orders.insert(json!({
+        "shop_id":"shop-1","order_no":number,
+        "customer":Ref::<Customer>::from_record(&customer)?,
+        "status":"paid","created_at":"2026-12-12T10:00:00Z"
+    })).await
 }
-
-// During setup, create any missing tables explicitly.
-let customers = tables::open_or_create::<Customer>().await?;
-let orders = tables::open_or_create::<Order>().await?;
-let items = tables::open_or_create::<OrderItem>().await?;
 ```
 
-In a handler, `let orders = tables::open::<Order>().await?;` opens only an existing table. The host supplies the Space. An explicit table name survives renaming the Rust struct.
-
-| Declaration | Effect |
-| --- | --- |
-| `#[primary_key]` | Look up, update or delete an order by its business key `id`. |
-| `#[unique(shop_id, order_no)]` | Each shop can use an order number once. Different shops can reuse it. |
-| `#[index(status, amount)]` | Filter by status and an amount range, including ties. |
-| `#[index(customer, created_at)]` | Find recent orders for a customer, even when several share a timestamp. |
-| `Ref<Customer>` | Construct a reference from a customer record. The server checks ownership and existence. |
+Create the referenced table first during setup with `resources::open_or_create_table::<Customer>().await?`, then create the order table. Use `open_table` when serving a request that requires a prepared model. A missing customer prevents insertion. A duplicate business key raises a conflict. To update selected fields on conflict, use the `upsert` action with `conflict_target: "primary"`, `values` and `changes`. The checkout seed uses this inside a transaction so that rerunning it preserves the example's row count.
 
 <a id="tables-query-example"></a>
 
 #### Query customers through orders and orders through line items
 
-**Write a reference.** In this pseudocode, look up the customer with key `c-1`, handle a missing customer and use the returned record to create a reference.
+Run `POST /orders/seed` from [the checkout example](#resources-live) to create a customer, order and three lines. The `recent` index uses equality on shop, customer and status followed by a range on the creation timestamp. The detail query follows two references without doing a separate lookup per line. Use the alias for the joined field in both filters and projections.
 
 ```rust
-let customer = customers.get("c-1").await?.ok_or(CustomerMissing)?;
-let customer_ref = customer.reference();
-let order = Order {
-    id: "o-42".into(),
-    shop_id: "shop-1".into(),
-    order_no: "web-0042".into(),
-    customer: customer_ref.clone(),
-    status: "paid".into(),
-    amount: decimal("199.90")?,
-    created_at: utc("2026-12-12T08:00:00Z")?,
-};
-orders.insert(&order).await?;
-```
+use cell_sdk::resources::{self, Model, Page, Pos};
+use serde_json::{json, Value};
 
-The reference remains valid if the customer’s business key changes. The server enforces ownership, existence and deletion constraints. Use exact decimals for money and timestamps with explicit offsets normalized to UTC. Send only the fields you intend to change. Omission and explicit null have different meanings.
-
-**Upsert by composite key.** If the same order number in the same shop should update status and amount, replace the previous `insert` with this operation. A conflict preserves the original record identity and other fields. Include the shop in lookups too.
-
-```rust
-orders.upsert(&order)
-    .on_conflict(["shop_id", "order_no"])
-    .update(["status", "amount"])
-    .await?;
-
-let saved = orders.query()
-    .eq("shop_id", "shop-1")
-    .eq("order_no", "web-0042")
-    .first().await?;
-```
-
-**Filter by amount.** Use the `(status, amount)` index to find paid orders from 100 through 500, inclusive.
-
-```rust
-let paid = orders.query()
-    .eq("status", "paid")
-    .gte("amount", decimal("100")?)
-    .lte("amount", decimal("500")?)
-    .order_by("amount", Desc)
-    .page_without_total(0, 20).await?;
-```
-
-**Filter by four columns and join the customer.** If you frequently look up recent orders by shop, customer and status, add `#[index(shop_id, customer, status, created_at)]` to `Order`. For an existing table, [apply the schema change](#evolution) and wait for the index to become ready. Match the first three columns exactly and use the last for time ranges and sorting. Each index adds maintenance work, so choose indexes based on real queries.
-
-```rust
-let since = utc("2026-12-01T00:00:00Z")?;
-let recent = || orders.query()
-    .eq("shop_id", "shop-1")
-    .eq("customer", customer_ref.clone())
-    .eq("status", "paid")
-    .gte("created_at", since)
-    .join("customer")
-    .select(["order_no", "amount", "customer.name"])
-    .order_by("created_at", Desc);
-
-// Use a standard page when the UI displays totals.
-let page = recent().page(0, 20).await?;
-println!("{} items on {} pages", page.total_items, page.total_pages);
-
-// For a Load more button, use this instead of the standard page.
-let first = recent().page_without_total(0, 20).await?;
-show(first.items);
-if first.has_more {
-    let next = recent().page_without_total(1, 20).await?;
-    show(next.items);
+async fn lines(page_index: u64) -> resources::Result<Page<Value>> {
+    let lines = resources::open(Model::Tables, "checkout_demo_lines", None).await?;
+    lines.browse(json!({
+        "joins":[{"field":"order_ref","as":"parent"},
+                 {"from":"parent","field":"customer","as":"buyer"}],
+        "filter":[{"field":"parent.shop_id","op":"eq","value":"shop-1"},
+                  {"field":"parent.order_no","op":"eq","value":"web-0042"}],
+        "select":["line_no","product","parent.order_no","buyer.name"],
+        "pos":Pos { page_index, page_size:2, order_by:vec!["line_no.asc".into()] }
+    })).await
 }
 ```
 
-**Fetch each line item with its order and customer.** After the initial `insert` succeeds, retrieve the order by its business key `o-42` and use its reference to create three line items.
+For an exact count, give the same query object to `handle.query(args).await?` on a table. For documents, the equivalent counted operation is `handle.call("list", args).await?`. `handle.browse(args)` works on both. It sets `no_total: true` and returns `Page<Value>`. Read joined values from `item.joins.parent.values` and `item.joins.buyer.values`. In this dataset the first page contains two lines with `has_more=true`. The next contains the last line with `has_more=false`.
 
-```rust
-let order = orders.get("o-42").await?.ok_or(OrderMissing)?;
-for (line_no, product) in [(1, "Keyboard"), (2, "Mouse"), (3, "Mouse pad")] {
-    items.insert(&OrderItem {
-        id: format!("o-42-{line_no}"),
-        order_ref: order.reference(),
-        line_no,
-        product: product.into(),
-    }).await?;
-}
-```
-
-Filter on shop `shop-1` and order number `web-0042` together. The server follows each item’s order reference and then the order’s customer reference. The application sends one query per page.
-
-```rust
-let lines = |page_index| items.query()
-    .join("order_ref")
-    .join("order_ref.customer")
-    .eq("order_ref.shop_id", "shop-1")
-    .eq("order_ref.order_no", "web-0042")
-    .select(["line_no", "product", "order_ref.order_no",
-             "order_ref.customer.name"])
-    .order_by("line_no", Asc)
-    .page_without_total(page_index, 2);
-
-let first = lines(0).await?;  // Items 1 and 2, has_more = true
-let last  = lines(1).await?;  // Item 3, has_more = false
-```
-
-Pages start at 0. Both modes return `items`, `page_index` and `page_size`. A join pages over the expanded rows, giving three rows across two standard pages here. Without totals, the only extra field is `has_more`. It is false even when the last page is full. With just two items, stop after page zero. Follow the flag instead of guessing from row counts. A failed request is an error, never an end marker. For a separate count, use `count` with matching filters.
+[Page indexes](#pagination) start at zero. In counted mode, three line items at two per page yield `total_items=3` and `total_pages=2`. Totals refer to the result rows after joining and filtering.
 
 The server breaks ties consistently. Rows and totals, or rows and the continuation flag, come from the same snapshot within each request. Data can change between requests. Skipping totals still incurs the cost of filtering, joins, sorting and skipping earlier pages.
 
@@ -1735,7 +1714,7 @@ File uploads, external payments and database transactions commit independently. 
 
 ## Resource examples and design patterns
 
-The nine examples below describe application behavior. The pseudocode illustrates the operations and their order. For the exact SDK types and supported calls, see the [runnable checkout example](#resources-live).
+These nine scenarios use the public SDK. Run the [checkout example](#resources-live) in an isolated project to inspect the results. Each Rust block is checked independently against the SDK for `wasm32-wasip2`. The compiled component in `examples/checkout` also exercises the host calls and recovery paths.
 
 ### 1. Choose a resource for each part of an application
 
@@ -1756,31 +1735,26 @@ All of these resources belong to the current Space. The application defines its 
 
 ### 2. Prevent duplicate orders and overselling
 
-In this single-store example, `Inventory` maps to `inventory` and `CheckoutOrder` maps to `checkout_orders`. Order numbers are unique across the entire table. The [multi-store example](#table-model) uses the combination of store and order number instead.
-
-```text
-customers: id (primary key), email (unique)
-inventory: sku (primary key), available (integer)
-checkout_orders: id (primary key), order_no (unique), customer_ref (reference to a customers record),
-                 sku, quantity, total (decimal), status
-```
-
-A customer with key `c-1` places order `web-0042` for two units of SKU `book`, with a total of `"199.90"`. There are five units in stock. Look up the customer by key and construct `customer_ref` from the record the SDK returns. If the customer is missing, return an application error. Commit the stock change and the order as a single transaction. A regular `insert_many` call cannot provide this guarantee.
+In the single-shop checkout example, `checkout_orders` has a unique `order_no`. The [multi-shop model](#table-model) uses a composite key instead. Seed the customer and insert an inventory row with `sku="demo"` and `qty=5` before reserving two units. The caller supplies a customer record ID obtained from the authorized customer lookup.
 
 ```rust
-// Pseudocode. Check which operations your SDK supports in an atomic batch.
-let inventory = tables::open::<Inventory>().await?;
-let orders = tables::open::<CheckoutOrder>().await?;
+use cell_sdk::resources;
+use serde_json::{Value, json};
 
-let result = tables::atomic_batch([
-    inventory
-        .update_if("book", ge("available", 2), decrement("available", 2))
-        .require_match(),
-    orders.insert(new_order),
-]).await?;
+async fn reserve(order_no: &str, customer_id: &str) -> resources::Result<Value> {
+    resources::atomic(&[
+        json!({"resource":"tables","action":"insert","body":{
+            "name":"checkout_orders","values":{
+                "order_no":order_no,"customer":customer_id,"sku":"demo"}}}),
+        json!({"resource":"tables","action":"update","body":{
+            "name":"inventory","key":{"sku":"demo"},
+            "increment":{"qty":-2},"required":true,
+            "filter":[{"field":"qty","op":"gte","value":2}]}})
+    ]).await
+}
 ```
 
-Here `require_match()` means the stock update must affect a row. The service checks that at least two units remain and deducts two in one atomic operation. If stock is insufficient or the SKU is missing, the entire batch rolls back. If your decision depends on a prior read, use a protected read in an interactive transaction or an equivalent check to avoid committing against stale stock.
+The conditional update must affect a row. If the SKU is missing or fewer than two units remain, `required: true` aborts the batch, including the earlier insert. `POST /orders/reserve` performs the same transaction with typed table handles.
 
 | Test | Expected result |
 | --- | --- |
@@ -1799,12 +1773,21 @@ Call the payment provider outside the transaction. Use the order or payment oper
 ### 3. Count events and create expiring markers
 
 ```rust
-// Pseudocode.
-let state = kv::standard();
-let count = state.incr("metrics/export_started", 1).await?;
-let created = state.set_if_absent(
-    "jobs/run-42/worker", &worker_id, ttl_seconds(300)
-).await?;
+use cell_sdk::resources::{self, SetOptions};
+use serde_json::Value;
+
+async fn count_start() -> resources::Result<Value> {
+    resources::kv().incr("metrics/export_started", 1).await
+}
+
+async fn claim_job(worker_id: &str) -> resources::Result<Value> {
+    let options = SetOptions {
+        if_absent: true,
+        ttl_seconds: Some(300),
+        ..SetOptions::default()
+    };
+    resources::kv().set_with("jobs/run-42/worker", worker_id, options).await
+}
 ```
 
 Independent counters can use separate keys. In the checkout example, `cell invoke -X POST /views --body-json '{"sku":"book"}'` increments only the book's counter. Omit `sku` to increment the shared counter. Keep a single atomic operation for a balance, a stock check or any other invariant that must hold across writers.
@@ -1826,27 +1809,24 @@ A worker can outlive its marker. A TTL alone cannot prevent that worker from act
 Save the full JSON output of a computation, then process the reports still available under `reports/`.
 
 ```rust
-// Pseudocode. Stream the JSON encoder's output rather than building one large array.
-let objects = kv::object();
-objects.write_stream("reports/run-42.json", encoded_rows, ttl_seconds(3600)).await?;
+use cell_sdk::resources;
+use serde_json::Value;
 
-let mut cursor = None;
-loop {
-    let page = objects.list("reports/", cursor).await?;
-    for candidate in page.items {
-        // Skip expired or deleted keys. Propagate access errors, timeouts and other failures.
-        if let Some(stream) = objects.read_stream(&candidate.key).await? {
-            consume_with_backpressure(stream, &mut consumer).await?;
-        }
+async fn report_page(after: Option<&str>) -> resources::Result<Value> {
+    resources::capacity().list("reports/", after, 20).await
+}
+
+async fn report_size(key: &str) -> resources::Result<usize> {
+    let mut reader = resources::capacity().read_stream(key).await?;
+    let mut bytes = 0;
+    while let Some(chunk) = reader.next_chunk().await? {
+        bytes += chunk.len();
     }
-    match page.next_cursor {
-        Some(next) => cursor = Some(next),
-        None => break,
-    }
+    Ok(bytes)
 }
 ```
 
-The names `cursor` and `next_cursor` are illustrative. Listing returns candidate keys without downloading their values or checking each expiry time. Use `read_stream` to process each report or `objects.stat(key)` for metadata on one key.
+Take `next` from the listing and pass it unchanged as `after`. Listing returns candidate keys without downloading their values. A candidate can expire before its read. Skip only a confirmed missing entry. Propagate permission, transfer and service failures. See `examples/checkout/src/recipes.rs` for the full loop across requests.
 
 Suppose both keys on the first page have expired and still appear in the list. Both reads report missing entries. Follow the cursor anyway to reach valid reports on the second page. Stop only at the explicit end signal. Pages may reflect changes made while you iterate.
 
@@ -1861,16 +1841,15 @@ Start with this document in the `drafts` collection.
 ```
 
 ```rust
-// Pseudocode. Choose set or remove explicitly for each patch.
-let drafts = documents::open("drafts").await?;
-let Some(old) = drafts.get(document_id).await? else {
-    return document_not_found();
-};
-let saved = drafts.patch(
-    document_id,
-    set_fields({"notes": "second"}),
-    expected_version(old.version),
-).await?;
+use cell_sdk::resources::{self, Model};
+use serde_json::{json, Value};
+
+async fn change_notes(id: &str, version: &str) -> resources::Result<Value> {
+    let drafts = resources::open(Model::Documents, "drafts", None).await?;
+    drafts.call("update", json!({
+        "id":id, "if_version":version, "patch":{"notes":"approved"}
+    })).await
+}
 ```
 
 The service returns a new version with updated notes and preserves the other top-level fields.
@@ -1880,20 +1859,24 @@ The service returns a new version with updated notes and preserves the other top
 | Set `notes=null` | The field exists with a null value. |
 | Remove `notes` | The field is absent. |
 | Set `customer={"name":"Qin"}` | The entire object is replaced, so `id` disappears. |
-| Use `set_path` to set `["customer","name"]` to `"Qin"` | Only the name changes. The ID stays intact. |
-| Use `remove_path` on `["customer","name"]` | Only the name disappears. The ID stays intact. |
+| Set `["customer","name"]` to `"Qin"` using `set` | Only the name changes. The ID stays intact. |
+| Include `["customer","name"]` in `remove` | Only the name disappears. The ID stays intact. |
 | Patch a missing document ID | The service reports a missing document without creating one. |
 | Supply a stale version | The entire patch fails with a conflict. |
 
 To edit only the nested name, specify the path. Include the expected version if the edit depends on what you last saw.
 
 ```rust
-// Pseudocode. Reuse the version returned by the previous save.
-drafts.patch(
-    document_id,
-    set_path(["customer", "name"], "Qin"),
-    expected_version(saved.version),
-).await?;
+use cell_sdk::resources::{self, Model};
+use serde_json::{json, Value};
+
+async fn change_customer(id: &str, saved_version: &str) -> resources::Result<Value> {
+    let drafts = resources::open(Model::Documents, "drafts", None).await?;
+    drafts.call("update", json!({
+        "id":id, "if_version":saved_version,
+        "set":[{"path":["customer","name"],"value":"Qin"}]
+    })).await
+}
 ```
 
 On conflict, compare the current document with the intended change before deciding how to proceed.
@@ -1907,12 +1890,20 @@ Use `["vendor.code"]` for the literal key containing a dot and `["customer","id"
 Assume `branding/logo.svg` is at version `v10`. The version numbers below are labels for this example. Real versions are opaque.
 
 ```rust
-// Pseudocode. The handle identifies a durable operation across requests.
-let upload = files::create_upload("branding/logo.svg", metadata.if_version("v10")).await?;
-// Give only the scoped transfer capability to an authorized client.
-transfer_to_authorized_target(upload.transfer, content).await?;
-let published = files::complete_upload(upload.handle).await?;
+use cell_sdk::resources;
+use serde_json::Value;
+
+async fn start(upload_id: &str, version: &str) -> resources::Result<Value> {
+    resources::files().create_upload("branding/logo.svg", upload_id, Some(version)).await
+}
+
+// Call only after the authorized client has PUT the bytes at the private URL.
+async fn complete(upload_id: &str) -> resources::Result<Value> {
+    resources::files().complete_upload(upload_id).await
+}
 ```
+
+Generate and retain a fresh UUID for `upload_id` before starting. Give the signed URL only to the authorized transfer client. Keep the URL out of logs and agent tool output.
 
 ```mermaid
 sequenceDiagram
@@ -2140,7 +2131,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.18.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.19.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 
@@ -2211,7 +2202,7 @@ Guests using WIT bindings directly follow the same resource rules as the Rust SD
 
 Ordinary resource handles depend on the current host context. To recover an upload or schema change across requests, use its stable operation ID. The service rechecks the Space and ownership. Releasing a stream or transaction at the end of a request is separate from canceling a durable upload. Cancellation affects only the resources owned by that request. For large transfers use the stream interfaces to preserve backpressure, deadlines, close semantics and errors. A whole-body interface must hold the body in memory.
 
-Use structured filters, projections, ordering, joins and pagination. Management lists and standard Tables pages return exact totals. For [Tables queries without totals](#tables-query-example), follow `has_more`. For keys and paths, follow the continuation information returned by the list operation. Distinguish an empty page from the end of the list, a failure or an incomplete result. A sequence of pages may reflect concurrent changes.
+Use structured filters, projections, ordering and joins. Choose the [pagination contract](#pagination) for the operation. A missing value differs from a stored JSON null. A failed read does not establish absence.
 
 <a id="local-resource-development"></a>
 
@@ -2276,9 +2267,15 @@ Check the supported operations for each atomic boundary. Configuration batches, 
 Both KV types, Tables records, Documents and Files paths support `delete(target)`. This removes the value current at execution time and succeeds if the target is already absent. Capacity KV supports only this form. Standard KV, Tables, Documents and Files also support `delete_if_version(target, version)`. Obtain the version from a read or the target's metadata.
 
 ```rust
-// Pseudocode. Delete only the version read by this request.
-if let Some(entry) = state.get_entry::<Job>("jobs/42").await? {
-    state.delete_if_version("jobs/42", entry.version).await?;
+use cell_sdk::resources;
+use serde_json::Value;
+
+async fn delete_job(key: &str) -> resources::Result<()> {
+    let state = resources::kv();
+    if let Some(entry) = state.get_entry::<Value>(key).await? {
+        state.delete_if_version(key, &entry.version).await?;
+    }
+    Ok(())
 }
 ```
 
@@ -2290,7 +2287,7 @@ if let Some(entry) = state.get_entry::<Job>("jobs/42").await? {
 
 ### Implement and verify against your release
 
-In the public kit, inspect `crates/cell-sdk/src/config.rs`, `crates/cell-sdk/src/resources.rs` and `crates/cell-sdk/wit/resources.wit`. Compare the [checkout example](#resources-live) with your release's types, model declarations and arguments. Use the pseudocode to identify application constraints, then compile and send real requests against the available interfaces.
+In the public kit, inspect `crates/cell-sdk/src/config.rs`, `crates/cell-sdk/src/resources.rs` and `crates/cell-sdk/wit/resources.wit`. Compare the [checkout example](#resources-live) with the types and arguments for your release. Run `python3 scripts/dev/sync-developer-docs.py --check --check-examples` at the kit root to verify the references, parse JSON, check shell and JavaScript syntax, and compile the Rust blocks in this handbook for Wasm. The check never executes sample commands.
 
 Read configuration strings with `config::get(key, default)` or `config::require(key)`. Treat missing keys and empty strings separately. Parse numbers, booleans and JSON in application code without duplicating key lists in `cell.json`. Follow each data resource's own rules for null and missing values.
 
@@ -2303,6 +2300,162 @@ Identify the source of truth, unique keys, references, sort order and transactio
 - Recover an upload's original receipt after a newer version reaches the same path.
 
 Record the version, entry point and result of each test. Evaluate concurrency and performance against the deployed service as well as the local setup.
+
+<a id="management-api"></a>
+
+## Cell management API and platform MCP
+
+The public management API defaults to `https://api.cell.cool`. Select a trusted endpoint with `--api-url` or `CELL_API_URL` before login. The browser uses the account cookie with Origin and CSRF verification for writes. CLI sessions use a Bearer credential over HTTPS. Keep credentials in the transport. A runtime access secret and an application user's session cannot authorize platform management.
+
+Every response includes `x-request-id` for correlation. The [CLI](#cli-json) exposes it as `request_id` in structured errors and write receipts.
+
+### Space roles and sessions
+
+Owner manages members, invitations and whole-Space suspension/resumption. Editor manages resources and configuration. Viewer can inspect schemas, logs and configuration metadata. Business records, configuration values, file contents and download links require data access. Configuration lists for a Cell contain only its own entries. Check the Space list separately for inherited keys. All roles manage their own account, browser sessions and CLI sessions. Only an Owner manages Space deletion. The server checks current membership for direct HTTP and MCP calls as well as CLI/Web operations; no permission-scope selector or manually created API Token is needed.
+
+`POST /auth/cli/requests` starts browser approval, followed by a proof-bound one-time `/auth/cli/exchange`. Ordinary automation uses the independently revocable account session saved by the CLI. Never put credentials, invitation links, secret values or session files in logs, repositories or artifacts.
+
+List personal sessions with `GET /auth/sessions` and revoke one with `DELETE /auth/sessions/{id}`. Use `POST /auth/sessions/revoke` with `{"confirm":true,"application_id":"<UUID>"}` for one sign-in application or `{"confirm":true,"all":true}` for all devices. The current session can be affected. The CLI commands `cell sessions list` and `cell sessions revoke <SESSION_ID>` target CLI sessions.
+
+Use stable Space UUIDs for management. The hosting and collaboration routes that resolve a Space name accept its current name as an alias. Use the UUID for deletion, restoration, permanent cleanup and Realm bindings. Application sign-in under `/applications/{space}/auth/*` uses the current Space name. A renamed or reused name may identify a different deployment. The authenticated account and the resolved Space must match the grant. `GET /spaces/{space_id}/hosting` returns its hosting state.
+
+#### Regional requests (preview)
+
+On an API that supports [regional Spaces](#cloud-regions), `GET /regions` returns `items` with `id`, `name`, `run_domain` and `accepting_new`. A region can keep serving existing Spaces while creation is paused. Only use regions listed by that endpoint.
+
+Send one `X-Cell-Region` header with the selected ID on Space requests, uploads, invitations, resource transfers and related platform MCP calls. Omission selects `run`. Explicitly selecting an invalid or unavailable region fails. Match the returned Space UUID, `region` and `run_domain` before using a target. Keep the same region on subsequent pages and receipt checks. A name in another region can refer to a different owner. Do not retry a failed write against it.
+
+For `/applications/{space}/auth/*`, keep the region through discovery, login, callback, session checks and revocation. Set it explicitly on the management API request. Send business calls to the Space's returned runtime origin. See [application identity](#application-identity) for the preview SDK settings.
+
+<a id="operation-receipts"></a>
+
+### Verify a management write
+
+An HTTP request ID identifies one attempt. An operation ID identifies work that may continue after a disconnect. Save the endpoint, account, region, Space UUID, intended change and available IDs privately. A read or a request rejected before admission can have no operation ID.
+
+| Surface | Where to look |
+| --- | --- |
+| HTTP | Response status and `x-request-id`. For a tracked write, inspect `x-operation-id` and `x-operation-phase`. Errors can include `data.operation_id` and `data.phase`. |
+| CLI | A tracked result includes `receipt.status`, `receipt.request_id`, `receipt.operation_id` and `receipt.phase`. A pending or unreadable write fails. See [stdout, stderr and exit codes](#cli-json). |
+| Platform MCP | Read `result.isError` and `result.structuredContent`. Its `status` describes the delegated HTTP call. Check `request_id`, optional `operation_id` and `phase`, and `body`. A JSON-RPC error has no tool result. |
+| Follow-up | Use `GET /identity-operations/{operation_id}`, MCP `operation_get` or `cell --region <REGION> operation <UUID> --json` with the original account or authorized token. The status query itself can succeed while the returned phase remains pending. |
+
+- `done` means the management operation completed. Verify the active release, version or business postcondition separately. `confirmed` indicates a completed identity revocation. For logout require both `status=confirmed` and `revoked=true`. Use another active personal session to check a revoked session.
+- `rejected` means the operation was rejected. Inspect the original error. On `VERSION_CONFLICT` or `RESOURCE_MODIFIED`, reload the current version before deciding on a new write.
+- HTTP 202, `pending`, `accepted` or `OPERATION_PENDING` means confirmation is outstanding. Honor `Retry-After` when checking status. Stop after a bounded wait and retain the IDs.
+- `unknown`, `OUTCOME_UNKNOWN` or a disconnected request leaves the outcome unconfirmed. If there is no operation ID, check the target or a unique business key. An unkeyed remote resource write can lose its terminal receipt after 24 hours. A lookup returning 404 cannot prove the write failed.
+
+#### Supply an idempotency key
+
+`POST /spaces`, Cell creation, release upload and tracked cloud resource writes accept `Idempotency-Key`. Choose a fresh opaque key of 1 to 128 printable, non-whitespace ASCII characters for one intent. Never use a credential as the key. For resource writes the key belongs to one account and region. Keep the credential scope, Space, path, query, body and key together. A changed request with the same key can yield `IDEMPOTENCY_KEY_CONFLICT`.
+
+After authorization, this example increments a **test** counter once. Supply the verified region, Space UUID and a new operation key. Local calls omit `--cloud` and do not accept the flag. Read-only queries, plans, status lookups, signed reads, stream transfers and intermediate transaction steps do not accept an explicit key. For a schema change or file transfer, retain the original submission or upload ID as well.
+
+```sh
+printf '%s' '{"key":"demo/views","delta":1}' |
+  cell --region "${REGION:?}" resource kv incr --cloud --space "${SPACE_ID:?}" \
+    --idempotency-key "${WRITE_KEY:?}" --input - --json
+```
+
+Check the receipt and read the counter before taking another action. Repeating an admitted resource write can return `OPERATION_PENDING` or HTTP 409 `OPERATION_CLOSED` with the original phase. A replay of some creation or deployment operations returns the saved result with `Idempotency-Replayed: true`. Do not assume a replay returns the original bytes or credential. Never switch region or generate a new key to bypass an uncertain result.
+
+Scoped API tokens remain available with `token:manage`. List them with `GET /tokens`, create one with `POST /tokens` (201) and revoke it with `DELETE /tokens/{token_id}`. Save the credential at issuance. Issuance replay returns 409 `TOKEN_ALREADY_ISSUED`. Revoke a lost credential before requesting another. Replaying Cell creation also omits the original secret.
+
+#### Manage scoped application data
+
+Use the [data scope guide](#user-storage) for SDK handles and local development. An authorized Space data operator can POST to `/spaces/{space_id}/resources/users/list` or `/spaces/{space_id}/resources/workspaces/list` with optional `realm_id`, `query`, `page_index`, `page_size` and a matching `user_id` or `workspace_id`. Each directory returns a page of active targets with the Realm ID, target ID, name and status.
+
+Under the same `/spaces/{space_id}/resources` prefix, use `/users/{realm_id}/{user_id}/{resource}/{action}` for a single account or `/workspaces/{realm_id}/{workspace_id}/{resource}/{action}` for a team. Scoped operations check current authorization and target availability, and record an audit event. Shared data and schema operations use `/{resource}/{action}`. Manage application identity separately. A Realm grant alone gives no access to business records.
+
+#### Space deletion and account closure
+
+Use a personal session for these HTTP operations. Web writes include the current CSRF token. Identify each Space by its stable UUID. A Space deletion affects all members’ work there. Closing an account has separate confirmation and scope.
+
+Read `GET /spaces/{space_id}` for `lifecycle` (`active`, `recovery` or `cleaning`), `deletion_id`, `deletion_requested_at`, `deletion_due_at`, `deletion_action` and `cleanup_error`. The timestamps are RFC 3339. An outstanding action (`stop`, `restore`, `purge`) identifies an operation awaiting confirmation. Refresh the original Space after an uncertain response. A stale deletion ID yields 409 `SPACE_DELETION_CONFLICT`.
+
+| POST endpoint | JSON body | Result |
+| --- | --- | --- |
+| `/spaces/{space_id}/deletion` | `{"confirm":true}` | The first request starts a 168-hour recovery period. Repeating it preserves the deadline. |
+| `/spaces/{space_id}/deletion/restore` | `{"deletion_id":"<current UUID>"}` | Restore the original Space and previous hosting state before the deadline. |
+| `/spaces/{space_id}/deletion/purge` | `{"deletion_id":"<current UUID>","confirm":true}` | End recovery immediately. The response indicates cleaning. Ownership and name stay reserved until all cleanup is confirmed. |
+| `/auth/account/close` | `{"account_id":"<current account UUID>","confirm":true}` | A successful `{"ok":true}` ends all sessions immediately. Personal profile and sign-in identities are removed. Contributions to others’ Spaces remain. |
+
+The three Space operations return the updated Space. Recovery and early permanent deletion require a confirmed stop. Expiry enters cleaning even if the worker is delayed. After a restore, any new deletion uses a new ID. The same name may later designate a different Space.
+
+Check `GET /auth/owned` before closing an account. Resolve every entry in `spaces` and `realms`. Transfer or delete application Realms in **Account settings → Realms**. Contact the platform administrator if `realms` contains `platform_realm_id`. Owned Realms yield 409 `OWNERSHIP_BLOCKED`.
+
+Account closure requires verification in the last ten minutes. On `REAUTHENTICATION_REQUIRED`, verify again in the browser and authorize a fresh CLI login if using the CLI. A 409 `ACCOUNT_OWNS_SPACES` returns `data.spaces` with blocking Spaces, including those awaiting cleanup. A rejected request is never queued. After all owned Spaces are gone, the account stays active until a separate confirmed request. Membership in others’ Spaces does not block closure.
+
+<a id="pagination"></a>
+
+### Follow the right pagination contract
+
+All page indexes start at zero. Keep the same identity, region, filters and ordering between pages. Insertions and deletions can change later pages.
+
+| List | Input | Continue or stop |
+| --- | --- | --- |
+| Management GET lists such as Spaces and Cells | Query parameters `page_index`, `page_size` (1–100, default 20) and endpoint-specific `order_by`, e.g. `name.asc`. In platform MCP, supply sort clauses as an array. | `Paged<T>` returns `items`, `page_index`, `page_size`, `total_items` and `total_pages`. Stop when `page_index + 1 >= total_pages`. |
+| Application Workspaces, members and invite history | POST the list action with top-level `page_index`, `page_size` (1–100, default 20) and `order_by` as an array. | The response includes exact totals. Use the supported [Workspace sort fields](#application-workspaces). |
+| Tables `query` and Documents `list` | JSON body `pos` with `page_index`, `page_size` (1–1000, default 50) and `order_by` as an array. | Default requests include exact totals. For top-level `no_total: true` or SDK `browse` follow `has_more`, without totals. Checkout's HTTP endpoints choose this lighter mode by default. |
+| Standard KV, capacity KV and Files | POST `prefix` and `page_size`. Pass `next` unchanged as `after` on the next request. | Stop when `next` is absent or null. A capacity page can contain no live values while a continuation remains. |
+| Runtime and business logs | Set `limit` (1–500) and a time range. | Pass `next_cursor` unchanged as `cursor` with the same filters. Stop when no continuation remains. |
+
+For a counted query, send `{"name":"inventory","pos":{"page_index":0,"page_size":20,"order_by":["sku.asc"]}}` to `tables/query`. To browse the same order, add `"no_total":true` alongside `pos`. Follow [the runnable queries](#tables-query-example).
+
+### Errors, logs and configuration
+
+- Time-series logs (`GET /spaces/{space}/cells/{cell}/logs`) require `log:read` and Space access. Filter by RFC 3339 `start_time` and `end_time`, exact `request_id`, `kind` (`runtime` or `business`), positive `version_seq`, and `errors_only=true` (HTTP 4xx/5xx, platform errors and stderr). Use `limit` (1–500) and pass `next_cursor` as `cursor` with unchanged filters.
+- Use the response's `x-request-id` to correlate runtime events with Wasm stdout and stderr. Each stream produces at most one business event per invocation. Output beyond 2048 bytes per stream, invalid UTF-8 and recognized secrets are replaced with a notice. Keep private data out of logs. Space viewers can read business messages. A missing version means the serving manifest predates version tracking.
+- Use `PUT /spaces/{space_id}/env/{key}` for shared values or insert `/cells/{cell}` before `/env` for a Cell override. Send `value` as a string, `is_secret` as a boolean and `expected_version` as numeric `0` to create or the exact returned string to update. Changing the kind requires `change_kind=true`. DELETE takes `expected_version` as a query string. Platform MCP `env_set` writes ordinary variables only. `env_delete` requires the exact version and confirmation. A stale configuration write returns 412 `VERSION_CONFLICT`. Invalid versions return 400 `INVALID_VERSION`. Refresh before retrying. Cell settings PATCH and `cell_update_settings` use the integer `config_version` as `expected_version` and return 409 `RESOURCE_MODIFIED` on a conflict.
+- Empty log results differ from 503 `LOGS_UNAVAILABLE`. Stable Space and Cell IDs isolate logs across name reuse.
+- Managed Variables and Secrets are available without declaring their names or deploying a new version. Cell values override shared Space values, which override `cell.json.env` defaults. An empty value overrides inherited values. Removing an override restores inheritance. The application checks required keys. See [deployment and configuration](#cloud).
+- Errors use `UPPER_SNAKE_CASE` names and return `{ "name": "<MACHINE_CODE>", "message": "...", "data": ... }` with `x-request-id`. Resource operations keep `/{resource}/{action}`, `if_version`, 412 `VERSION_CONFLICT` and `no_total` where supported.
+
+<a id="platform-mcp"></a>
+
+### Platform MCP
+
+Send a JSON-RPC 2.0 POST to `https://api.cell.cool/mcp` using the authorized platform session and selected region. Follow [the same MCP transport rules](#mcp-transport) as a Cell's business endpoint. Platform calls require management authorization even for discovery. For protocol `2026-07-28` use `server/discover` and `tools/list`. The service reports `cell` and the API package version. The `2025-11-25` initialization flow returns those fields in `result.serverInfo`.
+
+For a read-only tool call, supply the following headers in addition to the transport's private authorization. The method, protocol version and tool name must match the JSON body.
+
+```http
+Content-Type: application/json
+Accept: application/json, text/event-stream
+X-Cell-Region: run
+MCP-Protocol-Version: 2026-07-28
+Mcp-Method: tools/call
+Mcp-Name: space_list
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "spaces-1",
+  "method": "tools/call",
+  "params": {
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {}
+    },
+    "name": "space_list",
+    "arguments": {"page_index": 0, "page_size": 20, "order_by": ["name.asc"]}
+  }
+}
+```
+
+HTTP 400 with RPC `-32020` identifies missing or mismatched metadata headers. Correct the request before dispatch. Invalid arguments can yield `-32602`. Verify the latest schemas with `tools/list`. Inspect [the delegated result](#operation-receipts) even when the JSON-RPC transport returns HTTP 200.
+
+| Task | Available tools and limits |
+| --- | --- |
+| Inspect a target | `space_list` includes owned and joined Spaces in the selected region. Check the role, then use `cell_list`, `cell_get`, `env_list` or `cell_logs_query`. Keep log content private. |
+| Check a management write | `operation_get` takes the original `operation_id`. Inspect `body.phase` even if the lookup succeeds. |
+| Create a Space | `space_create` requires authorization to allocate a name in this region. The response contains Space metadata. |
+| Configure an existing Cell | `cell_update_settings` requires the current integer `config_version` as `expected_version`. Confirm any exposure or status change first. |
+| Write an ordinary variable | `env_set` requires `is_secret: false` and an expected version. Use numeric 0 to create, or the exact version string to replace. Changing the kind is unavailable through MCP. |
+| Delete or roll back | `env_delete`, `cell_delete` and `cell_rollback` require explicit authorization for the target plus `confirm: true`. Verify the current version or release first. |
+
+Use the console or a trusted CLI terminal for Cell creation, secret input, credential rotation or invitation links. Use `cell env set --value-stdin` with private stdin for secrets. Keep one-time credentials out of model inputs and tool results. Deploy artifacts with the CLI or the release upload API.
 
 <a id="troubleshooting"></a>
 

@@ -17,11 +17,11 @@ function localClient(session, target = space) {
       headers, method, body: JSON.stringify(payload), redirect: "error",
       signal: AbortSignal.timeout(10000),
     })
-    const data = await res.json().catch(() => ({}))
     if (res.status !== 200) {
-      throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, code: data.name })
+      const data = await res.json().catch(() => null)
+      throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, code: data?.name })
     }
-    return data
+    return res.json()
   }
   const auth = (action, body = {}) => send(`${api}/applications/${target}/auth/${action}`, "POST", body)
   return {

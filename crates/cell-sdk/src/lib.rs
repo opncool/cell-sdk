@@ -1,17 +1,18 @@
-//! Unified Rust guest SDK for `cells` `wasm32-wasip2` HTTP components.
+//! Rust guest SDK for Cell HTTP components built for `wasm32-wasip2`.
 //!
 //! # Default WASI 0.3 (`p3`) Async Contract
 //!
 //! By default (`features = ["json", "p3"]`), `cell-sdk` targets `wasi:http/handler@0.3.0`
-//! (`wasip3 = "=0.9.0"`):
+//! with `wasip3 = "=0.9.0"`. Export one asynchronous request handler.
 //!
-//! ```ignore
+//! ```rust
 //! use cell_sdk::{Request, Response};
 //!
 //! async fn handle(req: Request) -> Response {
 //!     Response::text(200, format!("path={}", req.path()))
 //! }
 //!
+//! # #[cfg(feature = "p3")]
 //! cell_sdk::export!(handle);
 //! ```
 //!
@@ -21,25 +22,34 @@
 //!
 //! # Stateless Coding Contract (`ephemeral` & `shared` Modes)
 //!
-//! For new Cells use the default async P3 handler and declare `"shared_safe": true`
-//! in `cell.json`. The runtime starts with fresh instances and may share one instance
+//! Use the default async P3 handler. Declare `"shared_safe": true` in `cell.json`
+//! after verifying concurrent requests from distinct users and Workspaces.
+//! The runtime starts with fresh instances and may share one instance
 //! across concurrent requests during slow outbound I/O or high concurrency.
 //! When the field is absent or false, review existing code and refactor to isolate
 //! request state before enabling sharing. Keep it false and document why if the
 //! component requires P2 or cannot safely share. Avoid holding locks across `.await`.
 //!
-//! To ensure zero cross-request leakage and safe mode switching:
-//! - **NEVER** store request-scoped, user-scoped, or secret data in global `static` variables,
-//!   `OnceLock`, `Mutex`, or thread-locals.
-//! - Read configuration via `std::env::var` or request headers/body per request (only read-only
-//!   immutable initialization tables or explicitly non-sensitive shared data belong in statics).
-//! - **NEVER** `.await` `std::future::pending()` or custom futures that never yield to SDK async
-//!   primitives. Use [`sleep_ms`] or [`http::send`] / [`http::send_all`] instead.
+//! Keep user data, credentials and request state out of globals and thread-locals.
+//! Read instance configuration with [`config::get`] or [`config::require`].
+//! Treat incoming request data as untrusted. In P3 use the SDK's asynchronous
+//! primitives such as `cell_sdk::sleep_ms` so the runtime can resume the handler.
 //!
 //! # WASI 0.2 (`p2`) Target
 //!
 //! Synchronous cells targeting `wasi:http/proxy@0.2` can opt into `p2` via
 //! `default-features = false, features = ["json", "p2"]` when this standard target is required.
+//!
+//! ```rust
+//! use cell_sdk::{Request, Response};
+//!
+//! fn handle(req: Request) -> Response {
+//!     Response::text(200, format!("path={}", req.path()))
+//! }
+//!
+//! # #[cfg(feature = "p2")]
+//! cell_sdk::export!(handle);
+//! ```
 
 #[cfg(all(feature = "p2", feature = "p3"))]
 compile_error!(

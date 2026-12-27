@@ -9,11 +9,11 @@ Use the supplied private Cell base URL and pass the access secret as an HTTP hea
 
 - `GET /` validates payment settings and returns only the banner, promotion and timeout. Missing or invalid values yield HTTP 422.
 - `POST /views` increments the shared view counter. Pass a nonempty `sku` to increment only that product's independent counter instead. Each call changes the selected counter.
-- `POST /inventory` opens or creates the inventory table and queries its first page. Both inventory and order reports use `has_more` by default. Send `"no_total": false` to get exact totals with the page.
+- `POST /inventory` opens or creates the inventory table. Start with `page_index` 0, then increment while `has_more` is true. Each page holds up to 20 items. Both inventory and order reports use `has_more` by default. Send `"no_total": false` to get exact totals with the page.
 - `POST /order` creates an order and reserves two units of the demo SKU atomically. `POST /order/transaction` uses the interactive transaction API for the same operation. Initialize inventory with at least two demo units first.
 - `POST /stream` replaces the capacity storage key `checkout/sample` with 1 MiB of demonstration bytes and reads the data back.
 
-Use an isolated test Space for operations that change data. For failures retain the request ID, and check the stored state before retrying a write.
+Use an isolated test Space with permission to change its sample data. For failures retain `name`, `request_id` and any `storage_request_id`. An `x-cell-error` header identifies a platform failure. Check the stored state before retrying a write.
 
 ## Order and recovery exercises
 

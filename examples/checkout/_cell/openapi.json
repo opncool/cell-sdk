@@ -1,19 +1,11 @@
 {
   "openapi": "3.1.2",
-  "servers": [
-    {
-      "url": "..",
-      "description": "The current cell base, relative to /{space}/{cell}/_cell/openapi.json. Use the cell URL supplied by the user."
-    }
-  ],
-  "security": [
-    {
-      "CellAccessSecret": []
-    }
-  ],
+  "servers": [{"url": "..", "description": "Resolve relative to this Cell's _cell/openapi.json."}],
+  "security": [{"CellAccessSecret": []}],
   "info": {
     "title": "Checkout",
-    "version": "0.1.0"
+    "version": "0.2.0",
+    "description": "Run in an isolated test Space. Business errors return a name and a request ID. The x-cell-error header distinguishes gateway failures. Check the stored state before repeating a write."
   },
   "components": {
     "securitySchemes": {
@@ -22,6 +14,343 @@
         "in": "header",
         "name": "X-Cell-Access-Secret",
         "description": "The example defaults to private. Supply a deployment-provided scoped credential via transport, never as a tool argument. Public deployments allow anonymous calls."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["name", "message", "data", "request_id"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "message": {"type": "string", "minLength": 1},
+          "data": {},
+          "request_id": {"type": ["string", "null"]},
+          "storage_request_id": {"type": ["string", "null"]}
+        }
+      },
+      "GatewayError": {
+        "type": "object",
+        "required": ["name", "message", "data"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "message": {"type": "string"},
+          "data": {}
+        }
+      },
+      "Settings": {
+        "type": "object",
+        "required": ["banner", "promo_label", "timeout_ms"],
+        "properties": {
+          "banner": {"type": "string"},
+          "promo_label": {"type": "string"},
+          "timeout_ms": {"type": "integer", "minimum": 0}
+        }
+      },
+      "Counter": {
+        "type": "object",
+        "required": ["value", "version", "expires_at"],
+        "properties": {
+          "value": {"type": "integer"},
+          "version": {"type": "string", "minLength": 1},
+          "expires_at": {"type": ["integer", "null"]}
+        }
+      },
+      "Offer": {
+        "type": "object",
+        "required": ["value", "version", "expires_at"],
+        "properties": {
+          "value": {"const": "reserved"},
+          "version": {"type": "string", "minLength": 1},
+          "expires_at": {"type": "integer", "minimum": 0}
+        }
+      },
+      "InventoryItem": {
+        "type": "object",
+        "required": ["id", "version", "values"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "minLength": 1},
+          "values": {
+            "type": "object",
+            "required": ["sku", "qty"],
+            "properties": {"sku": {"type": "string"}, "qty": {"type": "integer"}}
+          }
+        }
+      },
+      "InventoryPage": {
+        "type": "object",
+        "required": ["page_index", "page_size", "items"],
+        "properties": {
+          "page_index": {"type": "integer", "minimum": 0},
+          "page_size": {"type": "integer", "minimum": 1},
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/InventoryItem"}},
+          "has_more": {"type": "boolean"},
+          "total_items": {"type": "integer", "minimum": 0},
+          "total_pages": {"type": "integer", "minimum": 0}
+        },
+        "oneOf": [
+          {
+            "required": ["has_more"],
+            "not": {"anyOf": [{"required": ["total_items"]}, {"required": ["total_pages"]}]}
+          },
+          {"required": ["total_items", "total_pages"], "not": {"required": ["has_more"]}}
+        ],
+        "description": "Pages start at zero. The default returns has_more. Request no_total=false for exact totals."
+      },
+      "StreamResult": {
+        "type": "object",
+        "required": ["bytes", "valid"],
+        "properties": {"bytes": {"type": "integer", "minimum": 0}, "valid": {"type": "boolean"}}
+      },
+      "Order": {
+        "type": "object",
+        "required": ["id", "version", "value"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "minLength": 1},
+          "value": {
+            "type": "object",
+            "required": ["sku", "qty"],
+            "properties": {"sku": {"type": "string", "minLength": 1}, "qty": {"type": "integer"}}
+          }
+        }
+      },
+      "Reservation": {
+        "type": "object",
+        "required": ["id", "version", "values"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "minLength": 1},
+          "values": {
+            "type": "object",
+            "required": ["order_no", "sku", "customer"],
+            "properties": {
+              "order_no": {"type": "string", "minLength": 1},
+              "sku": {"type": "string"},
+              "customer": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      },
+      "Seed": {
+        "type": "object",
+        "required": ["order_no", "lines"],
+        "properties": {
+          "order_no": {"type": "string", "minLength": 1},
+          "lines": {"type": "integer", "minimum": 0}
+        }
+      },
+      "Customer": {
+        "type": "object",
+        "required": ["id", "version", "values"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "minLength": 1},
+          "values": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {"name": {"type": "string"}}
+          }
+        }
+      },
+      "OrderSummary": {
+        "type": "object",
+        "required": ["id", "version", "values", "joins"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "minLength": 1},
+          "values": {
+            "type": "object",
+            "required": ["order_no", "created_at"],
+            "properties": {
+              "order_no": {"type": "string", "minLength": 1},
+              "created_at": {"type": "string"}
+            }
+          },
+          "joins": {
+            "type": "object",
+            "required": ["buyer"],
+            "properties": {"buyer": {"$ref": "#/components/schemas/Customer"}}
+          }
+        }
+      },
+      "OrderLine": {
+        "type": "object",
+        "required": ["id", "version", "values", "joins"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "minLength": 1},
+          "values": {
+            "type": "object",
+            "required": ["line_no", "product"],
+            "properties": {"line_no": {"type": "integer"}, "product": {"type": "string"}}
+          },
+          "joins": {
+            "type": "object",
+            "required": ["buyer", "parent"],
+            "properties": {
+              "buyer": {"$ref": "#/components/schemas/Customer"},
+              "parent": {
+                "type": "object",
+                "required": ["id", "version", "values"],
+                "properties": {
+                  "id": {"type": "string", "minLength": 1},
+                  "version": {"type": "string", "minLength": 1},
+                  "values": {
+                    "type": "object",
+                    "required": ["order_no"],
+                    "properties": {"order_no": {"type": "string", "minLength": 1}}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "OrderPage": {
+        "type": "object",
+        "required": ["page_index", "page_size", "items"],
+        "properties": {
+          "page_index": {"type": "integer", "minimum": 0},
+          "page_size": {"type": "integer", "minimum": 1},
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/OrderSummary"}},
+          "has_more": {"type": "boolean"},
+          "total_items": {"type": "integer", "minimum": 0},
+          "total_pages": {"type": "integer", "minimum": 0}
+        },
+        "oneOf": [
+          {
+            "required": ["has_more"],
+            "not": {"anyOf": [{"required": ["total_items"]}, {"required": ["total_pages"]}]}
+          },
+          {"required": ["total_items", "total_pages"], "not": {"required": ["has_more"]}}
+        ],
+        "description": "Pages start at zero. The default returns has_more. Request no_total=false for exact totals."
+      },
+      "LinePage": {
+        "type": "object",
+        "required": ["page_index", "page_size", "items"],
+        "properties": {
+          "page_index": {"type": "integer", "minimum": 0},
+          "page_size": {"type": "integer", "minimum": 1},
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/OrderLine"}},
+          "has_more": {"type": "boolean"},
+          "total_items": {"type": "integer", "minimum": 0},
+          "total_pages": {"type": "integer", "minimum": 0}
+        },
+        "oneOf": [
+          {
+            "required": ["has_more"],
+            "not": {"anyOf": [{"required": ["total_items"]}, {"required": ["total_pages"]}]}
+          },
+          {"required": ["total_items", "total_pages"], "not": {"required": ["has_more"]}}
+        ],
+        "description": "Pages start at zero. The default returns has_more. Request no_total=false for exact totals."
+      },
+      "Report": {
+        "type": "object",
+        "required": ["orders", "lines"],
+        "properties": {
+          "orders": {"$ref": "#/components/schemas/OrderPage"},
+          "lines": {"$ref": "#/components/schemas/LinePage"}
+        }
+      },
+      "Snapshot": {
+        "type": "object",
+        "required": ["size", "expires_at"],
+        "properties": {
+          "size": {"type": "integer", "minimum": 0},
+          "expires_at": {"type": ["integer", "null"]}
+        }
+      },
+      "SnapshotPage": {
+        "type": "object",
+        "required": ["items", "next"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["key", "value"],
+              "properties": {
+                "key": {"type": "string", "minLength": 1},
+                "value": {
+                  "type": "object",
+                  "required": ["total"],
+                  "properties": {"total": {"type": "integer"}}
+                }
+              }
+            }
+          },
+          "next": {"type": ["string", "null"]}
+        }
+      },
+      "Draft": {
+        "type": "object",
+        "required": ["id", "version", "value"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "minLength": 1},
+          "value": {
+            "type": "object",
+            "required": ["address"],
+            "properties": {
+              "address": {
+                "type": "object",
+                "required": ["city", "zip"],
+                "properties": {"city": {"type": ["string", "null"]}, "zip": {"type": "string"}}
+              }
+            }
+          }
+        }
+      },
+      "File": {
+        "type": "object",
+        "required": ["path", "size", "version", "content_type"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "size": {"type": "integer", "minimum": 0},
+          "version": {"type": "string", "minLength": 1},
+          "content_type": {"type": "string"}
+        }
+      },
+      "TaskPlan": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["state", "version", "summary"],
+            "properties": {
+              "state": {"const": "ready"},
+              "version": {"type": "string", "minLength": 1},
+              "summary": {"type": "string"}
+            }
+          },
+          {
+            "type": "object",
+            "required": ["state", "compatible", "expected_version", "submission_id", "changes"],
+            "properties": {
+              "state": {"const": "planned"},
+              "compatible": {"type": "boolean"},
+              "expected_version": {"type": "string", "minLength": 1},
+              "submission_id": {"type": "string", "minLength": 1},
+              "changes": {"type": "object"}
+            }
+          }
+        ]
+      },
+      "TaskSubmission": {
+        "type": "object",
+        "required": ["state", "submission_id", "expected_version", "table_id"],
+        "properties": {
+          "state": {"type": "string", "minLength": 1},
+          "submission_id": {"type": "string", "minLength": 1},
+          "expected_version": {"type": "string", "minLength": 1},
+          "table_id": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "minLength": 1},
+          "processed": {"type": "integer", "minimum": 0}
+        },
+        "if": {"properties": {"state": {"const": "ready"}}},
+        "then": {"required": ["version"]}
       }
     }
   },
@@ -32,17 +361,33 @@
         "summary": "Read safe checkout preferences",
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Safe presentation settings.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Settings"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "422": {
+            "description": "Missing or invalid checkout settings.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
-          },
-          "422": {
-            "description": "Missing or invalid checkout settings"
           }
         }
       }
@@ -70,11 +415,26 @@
         },
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Updated shared or per-product view counter.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Counter"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
@@ -85,7 +445,7 @@
     "/inventory": {
       "post": {
         "operationId": "checkout_inventory",
-        "summary": "Initialize and query inventory",
+        "summary": "Open or create inventory and read a page ordered by SKU",
         "requestBody": {
           "required": false,
           "content": {
@@ -93,9 +453,12 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "no_total": {
-                    "type": "boolean",
-                    "default": true
+                  "no_total": {"type": "boolean", "default": true},
+                  "page_index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "Zero-based inventory page."
                   }
                 }
               }
@@ -104,11 +467,26 @@
         },
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Inventory ordered by SKU. Each page contains up to 20 records.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InventoryPage"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
@@ -122,11 +500,26 @@
         "summary": "Replace sample data and perform a stream roundtrip",
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Number of bytes read back and whether their contents matched.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StreamResult"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
@@ -140,10 +533,37 @@
         "summary": "Order two units of demo inventory atomically",
         "responses": {
           "200": {
-            "description": "Created order"
+            "description": "New order. The reservation and order committed together.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Order"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
           },
           "409": {
-            "description": "Insufficient stock"
+            "description": "Insufficient stock.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "The required table, row, submission or draft was not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -154,10 +574,37 @@
         "summary": "Order two demo units with an interactive transaction",
         "responses": {
           "200": {
-            "description": "Created order"
+            "description": "Committed order from the interactive transaction.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Order"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
           },
           "409": {
-            "description": "Insufficient stock"
+            "description": "Insufficient stock.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "The required table, row, submission or draft was not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -168,11 +615,26 @@
         "summary": "Create or refresh the demo customer, order and lines",
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Seeded order and number of lines.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Seed"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
@@ -193,12 +655,11 @@
                 "properties": {
                   "page_index": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "Zero-based page of order lines. The recent order summary stays fixed."
                   },
-                  "no_total": {
-                    "type": "boolean",
-                    "default": true
-                  }
+                  "no_total": {"type": "boolean", "default": true}
                 }
               }
             }
@@ -206,11 +667,30 @@
         },
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "First ten recent orders and the requested two-line detail page.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Report"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "404": {
+            "description": "The required table, row, submission or draft was not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
@@ -228,32 +708,45 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {
-                  "order_no": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "order_no"
-                ]
+                "properties": {"order_no": {"type": "string", "minLength": 1}},
+                "required": ["order_no"]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Created reservation with a unique order number.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Reservation"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "409": {
+            "description": "Duplicate order number or insufficient stock. No new reservation was made.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "The required table, row, submission or draft was not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
-          },
-          "409": {
-            "description": "Business conflict"
           }
         }
       }
@@ -264,17 +757,33 @@
         "summary": "Reserve the demonstration offer for 60 seconds",
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "A 60-second reservation.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Offer"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "412": {
+            "description": "Precondition failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
-          },
-          "412": {
-            "description": "Precondition failed"
           }
         }
       }
@@ -285,11 +794,26 @@
         "summary": "Replace the temporary and current reports",
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Size and expiry of the second stored report.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
@@ -307,23 +831,33 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {
-                  "after": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                }
+                "properties": {"after": {"type": "string", "minLength": 1}}
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Continue with next as after, even when items is empty. Stop on null.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SnapshotPage"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
@@ -337,11 +871,26 @@
         "summary": "Create an address draft",
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Draft ID and version for editing.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Draft"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
@@ -360,36 +909,47 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "if_version": {
-                    "type": "string",
-                    "minLength": 1
-                  }
+                  "id": {"type": "string", "minLength": 1},
+                  "if_version": {"type": "string", "minLength": 1}
                 },
-                "required": [
-                  "id",
-                  "if_version"
-                ]
+                "required": ["id", "if_version"]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Updated draft with a new version.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Draft"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "412": {
+            "description": "Precondition failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "The required table, row, submission or draft was not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
-          },
-          "412": {
-            "description": "Precondition failed"
           }
         }
       }
@@ -404,29 +964,40 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {
-                  "if_version": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                }
+                "properties": {"if_version": {"type": "string", "minLength": 1}}
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Final file metadata. Save the version for conditional replacement.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/File"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "412": {
+            "description": "Precondition failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
-          },
-          "412": {
-            "description": "Precondition failed"
           }
         }
       }
@@ -437,11 +1008,26 @@
         "summary": "Prepare the fixed demo schema change or read the current task",
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Review the proposed change or inspect the already upgraded task.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskPlan"}}}
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
@@ -460,39 +1046,53 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "submission_id": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "expected_version": {
-                    "type": "string",
-                    "minLength": 1
-                  }
+                  "submission_id": {"type": "string", "minLength": 1},
+                  "expected_version": {"type": "string", "minLength": 1}
                 },
-                "required": [
-                  "submission_id",
-                  "expected_version"
-                ]
+                "required": ["submission_id", "expected_version"]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Submitted change. Check state before using the new version.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/TaskSubmission"}}
+            }
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "409": {
+            "description": "Business conflict.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "412": {
+            "description": "Precondition failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "404": {
+            "description": "The required table, row, submission or draft was not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
-          },
-          "409": {
-            "description": "Business conflict"
-          },
-          "412": {
-            "description": "Precondition failed"
           }
         }
       }
@@ -507,32 +1107,43 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {
-                  "submission_id": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "submission_id"
-                ]
+                "properties": {"submission_id": {"type": "string", "minLength": 1}},
+                "required": ["submission_id"]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Operation result",
+            "description": "Current outcome under the original submission ID.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/TaskSubmission"}}
+            }
+          },
+          "400": {
+            "description": "Invalid JSON object or field. Correct the input before resubmitting.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Missing or invalid private Cell credential. Check x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Inspect name and x-request-id. A gateway error also carries x-cell-error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/Error"},
+                    {"$ref": "#/components/schemas/GatewayError"}
+                  ]
                 }
               }
             }
-          },
-          "404": {
-            "description": "Resource not found"
           }
         }
       }

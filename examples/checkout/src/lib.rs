@@ -45,6 +45,13 @@ fn no_total(input: &Value) -> resources::Result<bool> {
         .ok_or_else(invalid)
 }
 
+fn page_index(input: &Value) -> resources::Result<u64> {
+    input
+        .get("page_index")
+        .map_or(Some(0), Value::as_u64)
+        .ok_or_else(invalid)
+}
+
 async fn page(handle: &resources::Handle, query: Value, lean: bool) -> resources::Result<Value> {
     if lean {
         Ok(json!(handle.browse(query).await?))
@@ -70,11 +77,12 @@ async fn views(input: &Value) -> resources::Result<Value> {
 }
 
 async fn inventory(input: &Value) -> resources::Result<Value> {
+    let index = page_index(input)?;
     let lean = no_total(input)?;
     let stock = resources::open_or_create_table::<Inventory>().await?;
     page(
         &stock,
-        json!({"pos":{"page_index":0,"page_size":20,"order_by":["sku.asc"]}}),
+        json!({"pos":{"page_index":index,"page_size":20,"order_by":["sku.asc"]}}),
         lean,
     )
     .await
@@ -134,15 +142,26 @@ fn invalid() -> resources::Error {
 }
 
 async fn handle(req: Request) -> Response {
-    if req.path() != "/" && req.method().as_str() != "POST" {
-        return Response::text(405, "POST required");
+    let failure = |status, name: &str, message: &str| {
+        Response::json(
+            status,
+            &json!({"name":name,"message":message,"data":null,
+            "request_id":req.request_id()}),
+        )
+    };
+    if req.method().as_str() != if req.path() == "/" { "GET" } else { "POST" } {
+        return failure(
+            405,
+            "METHOD_NOT_ALLOWED",
+            "Use GET for settings and POST for exercises.",
+        );
     }
     let input = if req.body().is_empty() {
         json!({})
     } else if let Ok(object @ Value::Object(_)) = req.json::<Value>() {
         object
     } else {
-        return Response::text(400, "Expected a JSON object");
+        return failure(400, "INVALID_REQUEST", "Expected a JSON object.");
     };
     let result = match req.path() {
         "/orders/seed" | "/orders/report" | "/orders/reserve" | "/tasks/plan" | "/tasks/apply"
@@ -158,17 +177,28 @@ async fn handle(req: Request) -> Response {
         "/" => {
             return match settings() {
                 Ok(options) => Response::json(200, &options),
-                Err(message) => Response::text(422, message),
+                Err(message) => failure(422, "INVALID_CONFIGURATION", message),
             };
         }
-        _ => return Response::text(404, "Not found"),
+        _ => return failure(404, "NOT_FOUND", "Unknown checkout path."),
     };
     match result {
         Ok(value) => Response::json(200, &value),
-        Err(error) => Response::json(
-            if error.status == 0 { 502 } else { error.status },
-            &json!({"name":error.name,"request_id":error.request_id}),
-        ),
+        Err(error) => {
+            let message = match error.name.as_str() {
+                "INVALID_REQUEST" => "Check the request fields against the operation schema.",
+                "VERSION_CONFLICT" => "Read the current version before editing again.",
+                "CONDITION_FAILED" => "The stock condition failed. No order was placed.",
+                "CONFLICT" => "Check the order number before retrying.",
+                _ => "Check the resource state and request ID before retrying.",
+            };
+            Response::json(
+                if error.status == 0 { 502 } else { error.status },
+                &json!({"name":error.name,"message":message,"data":null,
+                    "request_id":req.request_id(),
+                    "storage_request_id":(!error.request_id.is_empty()).then_some(error.request_id)}),
+            )
+        }
     }
 }
 cell_sdk::export!(handle);

@@ -37,15 +37,66 @@ function fail(status, body, requestId) {
   if (error.code === "OWNERSHIP_BLOCKED") error.workspaces = body?.data?.workspaces
   throw error
 }
-function checkReceipt(status, body, revoke) {
-  if (status === 202 || body?.status === "pending" || body?.phase === "pending") {
-    const error = new Error("Operation awaiting confirmation")
-    error.code = "OPERATION_PENDING"
-    error.operationId = body?.operation_id
-    error.status = 202
-    throw error
+function unconfirmed(operationId, requestId, pending = false) {
+  fail(pending ? 202 : 502, {
+    name: pending ? "OPERATION_PENDING" : "OUTCOME_UNKNOWN", data: { operation_id: operationId },
+  }, requestId)
+}
+function sameId(a, b) {
+  return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase()
+}
+function requiresConfirmation(action, data) {
+  return action === "revoke" || action === "unbind" || (action === "workspace" &&
+    !["get", "list", "members", "preview", "invite_history"].includes(data?.action))
+}
+// The client-generated operation ID identifies an attempt. It cannot establish its result.
+function checkReceipt(status, body, action, command, requestId) {
+  const original = command?.operation_id
+  if (original && body?.operation_id != null && !sameId(body.operation_id, original))
+    unconfirmed(original, requestId)
+  const operation = original ?? body?.operation_id
+  if (status === 202 || ["pending", "accepted"].includes(body?.status) ||
+      ["pending", "accepted"].includes(body?.phase))
+    unconfirmed(operation, requestId, true)
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    unconfirmed(operation, requestId)
+  if ((action === "revoke" || action === "unbind") &&
+      (body.status !== "confirmed" || body.revoked !== true))
+    unconfirmed(operation, requestId)
+  if (action !== "workspace" || !requiresConfirmation(action, command)) return
+  if (!validId(original) || !sameId(body.operation_id, original) || body.phase !== "done")
+    unconfirmed(original, requestId)
+  if (command.action === "close") {
+    if (!validId(body.account_id)) unconfirmed(original, requestId)
+    return
   }
-  if (revoke && (body?.status !== "confirmed" || body.revoked !== true)) fail(502)
+  const result = command.action === "accept" ? body.workspace : body
+  if (!result || !validId(result.workspace_id) || !Number.isSafeInteger(result.version) ||
+      result.version < 1 || (command.action === "create" && result.version !== 1) ||
+      (command.expected_version != null && result.version !== command.expected_version + 1) ||
+      (command.workspace_id && !sameId(result.workspace_id, command.workspace_id)))
+    unconfirmed(original, requestId)
+  if ((command.action === "accept" && typeof body.joined !== "boolean") ||
+      (command.action === "transfer" && (!validId(body.transfer?.id) ||
+        !sameId(body.transfer.account_id, command.account_id))) ||
+      (command.action === "accept_transfer" && (body.role !== "owner" || body.transfer !== null)) ||
+      (command.action === "cancel_transfer" && body.transfer !== null) ||
+      (command.action === "delete" && body.status !== "deleted") ||
+      (command.action === "change" && (!sameId(body.account_id, command.account_id) || body.role !== command.role)) ||
+      (command.action === "invite" && (!sameId(body.invite?.workspace_id, command.workspace_id) ||
+        !validId(body.invite.id) || body.invite.role !== command.role ||
+        typeof body.secret !== "string" || !body.secret)))
+    unconfirmed(original, requestId)
+}
+async function jsonReply(response, action, data) {
+  try {
+    return await response.json()
+  } catch {
+    const requestId = response.headers.get("x-request-id")
+    if (!response.ok && (response.status < 500 || !requiresConfirmation(action, data)))
+      fail(response.status, { name: "INVALID_API_RESPONSE" }, requestId)
+    unconfirmed(data?.operation_id, requestId, response.status === 202)
+  }
 }
 const operations = ["account", "sessions", "profile", "workspace", "unbind", "revoke"]
 const credential = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.[a-zA-Z0-9_-]{32,512}$/
@@ -70,13 +121,17 @@ export function miniProgram(config, wx) {
       url: destination, method, header, data, timeout: 15000,
       success: ({ statusCode, data, header }) => resolve({ statusCode, data, header }),
       fail: () => reject(new Error("Cell unavailable")),
-    })).then(({ statusCode, data, header }) => {
+    })).catch(error => {
+      if (requiresConfirmation(action, data)) unconfirmed(data?.operation_id)
+      throw error
+    }).then(({ statusCode, data: reply, header }) => {
+      const requestId = header?.["x-request-id"] ?? header?.["X-Request-Id"]
       if (statusCode >= 200 && statusCode < 300) {
-        if (action) checkReceipt(statusCode, data, action === "revoke" || action === "unbind")
-        return data
+        if (action) checkReceipt(statusCode, reply, action, data, requestId)
+        return reply
       }
       if (statusCode === 401 && action && session === token) session = undefined
-      fail(statusCode, data, header?.["x-request-id"] ?? header?.["X-Request-Id"])
+      fail(statusCode, reply, requestId)
     })
   }
   function auth(action, data, token) {
@@ -177,18 +232,21 @@ export function webHandler(config, transport = fetch) {
           headers["x-cell-session"] = token
           if (workspace) headers["x-cell-workspace"] = workspace
         }
-        const res = await transport(destination, {
-          method: verb, headers, body: verb === "GET" ? undefined : JSON.stringify(payload),
-          redirect: "error", signal: AbortSignal.timeout(15000),
-        })
-        const body = await res.json().catch(() => ({}))
+        let res
+        try {
+          res = await transport(destination, {
+            method: verb, headers, body: verb === "GET" ? undefined : JSON.stringify(payload),
+            redirect: "error", signal: AbortSignal.timeout(15000),
+          })
+        } catch {
+          unconfirmed(payload.operation_id)
+        }
         const requestId = res.headers.get("x-request-id")
         if (requestId) out.set("x-request-id", requestId)
-        if (!res.ok) {
-          if (authenticated && action !== "request" && action !== "complete" && res.status === 401) set(key, "", 0)
-          fail(res.status, body, requestId)
-        }
-        if (action !== "request") checkReceipt(res.status, body, action === "revoke" || action === "unbind")
+        if (authenticated && action !== "request" && action !== "complete" && res.status === 401) set(key, "", 0)
+        const body = await jsonReply(res, action, payload)
+        if (!res.ok) fail(res.status, body, requestId)
+        if (action !== "request") checkReceipt(res.status, body, action, payload, requestId)
         return body
       }
       if (action === "applications")
@@ -256,15 +314,24 @@ export function webClient(path, transport = fetch) {
   if (typeof path !== "string" || !/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(path))
     throw new Error("Expected a same-origin handler path")
   async function send(body) {
-    const res = await transport(path, {
-      method: "POST", credentials: "same-origin", redirect: "error",
-      headers: { "content-type": "application/json", "x-cell-intent": "app" },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
-    })
-    const result = await res.json()
-    if (res.status === 202 && result?.code === "OPERATION_PENDING")
-      checkReceipt(res.status, result)
-    if (!res.ok) fail(res.status, { name: result?.code, data: result }, res.headers.get("x-request-id"))
+    let res
+    try {
+      res = await transport(path, {
+        method: "POST", credentials: "same-origin", redirect: "error",
+        headers: { "content-type": "application/json", "x-cell-intent": "app" },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+      })
+    } catch (error) {
+      if (requiresConfirmation(body.action, body.data)) unconfirmed(body.data?.operation_id)
+      throw error
+    }
+    const requestId = res.headers.get("x-request-id")
+    const result = await jsonReply(res, body.action, body.data)
+    if (!res.ok) fail(res.status, { name: result?.code, data: result }, requestId)
+    if (requiresConfirmation(body.action, body.data))
+      checkReceipt(res.status, result, body.action, body.data, requestId)
+    else if (res.status === 202)
+      unconfirmed(body.data?.operation_id ?? result?.operation_id, requestId, true)
     return result
   }
   const auth = (action, data = {}) => send({ action, data })
@@ -277,9 +344,11 @@ export function webClient(path, transport = fetch) {
 }
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+function validId(value) {
+  return typeof value === "string" && uuid.test(value) && value !== "00000000-0000-0000-0000-000000000000"
+}
 function id(value) {
-  if (typeof value !== "string" || !uuid.test(value) || value === "00000000-0000-0000-0000-000000000000")
-    throw new TypeError("Expected a nonzero UUID")
+  if (!validId(value)) throw new TypeError("Expected a nonzero UUID")
   return value
 }
 function integer(value, min = 0, max = Number.MAX_SAFE_INTEGER) {
@@ -323,15 +392,18 @@ export function workspaceClient(auth, { randomUUID = () => {
   async function write(action, data, { operation_id = randomUUID() } = {}) {
     id(operation_id)
     try {
-      const result = await read(action, { ...data, operation_id })
-      return { ...result, operation_id }
+      const command = { ...data, operation_id }
+      const result = await read(action, command)
+      checkReceipt(200, result, "workspace", { action, ...command })
+      return result
     } catch (error) {
-      // A lost reply is not a reason to send another write with a fresh ID.
-      if (error instanceof Error && Object.isExtensible(error)) {
-        error.operationId ??= operation_id
-        error.workspaceId ??= data.workspace_id
-      }
-      throw error
+      // Preserve the caller's IDs even for immutable errors and interrupted transports.
+      const known = Number.isInteger(error?.status)
+      throw Object.assign(new Error("Workspace write could not be confirmed"), {
+        status: known ? error.status : undefined,
+        code: known && error.code ? error.code : "OUTCOME_UNKNOWN",
+        requestId: error?.requestId, operationId: operation_id, workspaceId: data.workspace_id,
+      })
     }
   }
   function versioned(action, data, options) {

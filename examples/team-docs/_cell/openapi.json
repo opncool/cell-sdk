@@ -1,8 +1,8 @@
 {
   "openapi": "3.1.2",
-  "info": { "title": "Team Docs", "version": "0.1.0" },
-  "servers": [{ "url": ".." }],
-  "security": [{ "Session": [], "Workspace": [] }],
+  "info": {"title": "Team Docs", "version": "0.1.0"},
+  "servers": [{"url": ".."}],
+  "security": [{"Session": [], "Workspace": []}],
   "paths": {
     "/progress": {
       "get": {
@@ -11,10 +11,20 @@
         "responses": {
           "200": {
             "description": "Your reading position, initially zero",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Progress" } } }
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Progress"}}}
           },
-          "401": { "description": "Sign in to the application." },
-          "403": { "description": "Select a workspace you belong to." }
+          "401": {
+            "description": "Sign in to the application.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "403": {
+            "description": "Select a workspace you belong to.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "default": {
+            "description": "Check the failure name and retain the request ID. Gateway errors include x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          }
         }
       },
       "put": {
@@ -22,16 +32,29 @@
         "summary": "Save your own position as any member, including a viewer",
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Progress" } } }
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Progress"}}}
         },
         "responses": {
           "200": {
             "description": "Your new reading position",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Progress" } } }
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Progress"}}}
           },
-          "400": { "description": "Send only a non-negative offset." },
-          "401": { "description": "Sign in to the application." },
-          "403": { "description": "Select a workspace you belong to." }
+          "400": {
+            "description": "Send only a non-negative offset.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "401": {
+            "description": "Sign in to the application.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "403": {
+            "description": "Select a workspace you belong to.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "default": {
+            "description": "Check the failure name and retain the request ID. Gateway errors include x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          }
         }
       }
     },
@@ -48,16 +71,26 @@
                   "type": "object",
                   "required": ["workspace_id", "plan", "quota_bytes"],
                   "properties": {
-                    "workspace_id": { "type": "string", "format": "uuid" },
-                    "plan": { "type": "string", "enum": ["starter", "pro"] },
-                    "quota_bytes": { "type": "integer" }
+                    "workspace_id": {"type": "string", "format": "uuid"},
+                    "plan": {"type": "string", "enum": ["starter", "pro"]},
+                    "quota_bytes": {"type": "integer"}
                   }
                 }
               }
             }
           },
-          "401": { "description": "Sign in to the application." },
-          "403": { "description": "Select a workspace you belong to." }
+          "401": {
+            "description": "Sign in to the application.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "403": {
+            "description": "Select a workspace you belong to.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "default": {
+            "description": "Check the failure name and retain the request ID. Gateway errors include x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          }
         }
       }
     },
@@ -73,13 +106,23 @@
                 "schema": {
                   "type": "object",
                   "required": ["text"],
-                  "properties": { "text": { "type": ["string", "null"] } }
+                  "properties": {"text": {"type": ["string", "null"]}}
                 }
               }
             }
           },
-          "401": { "description": "Sign in to the application." },
-          "403": { "description": "Select a workspace you belong to." }
+          "401": {
+            "description": "Sign in to the application.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "403": {
+            "description": "Select a workspace you belong to.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "default": {
+            "description": "Check the failure name and retain the request ID. Gateway errors include x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          }
         }
       },
       "put": {
@@ -93,7 +136,7 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["text"],
-                "properties": { "text": { "type": "string", "maxLength": 32768 } }
+                "properties": {"text": {"type": "string", "maxLength": 32768}}
               }
             }
           }
@@ -106,15 +149,31 @@
                 "schema": {
                   "type": "object",
                   "required": ["saved"],
-                  "properties": { "saved": { "type": "boolean" } }
+                  "properties": {"saved": {"type": "boolean"}}
                 }
               }
             }
           },
-          "400": { "description": "Send only the text field." },
-          "401": { "description": "Sign in to the application." },
-          "403": { "description": "Write access required." },
-          "413": { "description": "Document exceeds the team's UTF-8 byte quota." }
+          "400": {
+            "description": "Send only the text field.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "401": {
+            "description": "Sign in to the application.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "403": {
+            "description": "Write access required.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "413": {
+            "description": "Document exceeds the team's UTF-8 byte quota.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "default": {
+            "description": "Check the failure name and retain the request ID. Gateway errors include x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          }
         }
       },
       "delete": {
@@ -128,13 +187,23 @@
                 "schema": {
                   "type": "object",
                   "required": ["deleted"],
-                  "properties": { "deleted": { "type": "boolean" } }
+                  "properties": {"deleted": {"type": "boolean"}}
                 }
               }
             }
           },
-          "401": { "description": "Sign in to the application." },
-          "403": { "description": "Owner access required." }
+          "401": {
+            "description": "Sign in to the application.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "403": {
+            "description": "Owner access required.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          },
+          "default": {
+            "description": "Check the failure name and retain the request ID. Gateway errors include x-cell-error.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
+          }
         }
       }
     }
@@ -145,12 +214,17 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["offset"],
-        "properties": { "offset": { "type": "integer", "minimum": 0, "maximum": 4294967295 } }
+        "properties": {"offset": {"type": "integer", "minimum": 0, "maximum": 4294967295}}
+      },
+      "Failure": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {"name": {"type": "string", "minLength": 1}, "request_id": {"type": "string"}}
       }
     },
     "securitySchemes": {
-      "Session": { "type": "apiKey", "in": "header", "name": "X-Cell-Session" },
-      "Workspace": { "type": "apiKey", "in": "header", "name": "X-Cell-Workspace" }
+      "Session": {"type": "apiKey", "in": "header", "name": "X-Cell-Session"},
+      "Workspace": {"type": "apiKey", "in": "header", "name": "X-Cell-Workspace"}
     }
   }
 }

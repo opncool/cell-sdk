@@ -1,30 +1,14 @@
 {
   "openapi": "3.1.2",
-  "info": {
-    "title": "Folio",
-    "version": "0.1.0"
-  },
-  "servers": [
-    {
-      "url": ".."
-    }
-  ],
-  "security": [
-    {
-      "Reader": []
-    }
-  ],
+  "info": {"title": "Folio", "version": "0.1.0"},
+  "servers": [{"url": ".."}],
+  "security": [{"Reader": []}],
   "paths": {
     "/": {
       "get": {
         "operationId": "folio_status",
         "summary": "Check reader session",
-        "security": [
-          {},
-          {
-            "Reader": []
-          }
-        ],
+        "security": [{}, {"Reader": []}],
         "responses": {
           "200": {
             "description": "Success",
@@ -32,17 +16,15 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "signed_in"
-                  ],
-                  "properties": {
-                    "signed_in": {
-                      "type": "boolean"
-                    }
-                  }
+                  "required": ["signed_in"],
+                  "properties": {"signed_in": {"type": "boolean"}}
                 }
               }
             }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         }
       }
@@ -58,23 +40,22 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "text"
-                  ],
-                  "properties": {
-                    "text": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  }
+                  "required": ["text"],
+                  "properties": {"text": {"type": ["string", "null"]}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         }
       },
@@ -88,34 +69,34 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "saved"
-                  ],
-                  "properties": {
-                    "saved": {
-                      "type": "boolean"
-                    }
-                  }
+                  "required": ["saved"],
+                  "properties": {"saved": {"type": "boolean"}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
           },
           "400": {
-            "description": "Provide text of at most 8192 UTF-8 bytes."
+            "description": "Provide text of at most 8192 UTF-8 bytes.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         },
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Entry"
-              }
-            }
-          }
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Entry"}}}
         }
       },
       "delete": {
@@ -128,20 +109,22 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "deleted"
-                  ],
-                  "properties": {
-                    "deleted": {
-                      "type": "boolean"
-                    }
-                  }
+                  "required": ["deleted"],
+                  "properties": {"deleted": {"type": "boolean"}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         }
       }
@@ -157,23 +140,22 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "text"
-                  ],
-                  "properties": {
-                    "text": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  }
+                  "required": ["text"],
+                  "properties": {"text": {"type": ["string", "null"]}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         }
       },
@@ -187,34 +169,34 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "saved"
-                  ],
-                  "properties": {
-                    "saved": {
-                      "type": "boolean"
-                    }
-                  }
+                  "required": ["saved"],
+                  "properties": {"saved": {"type": "boolean"}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
           },
           "400": {
-            "description": "Provide text of at most 8192 UTF-8 bytes."
+            "description": "Provide text of at most 8192 UTF-8 bytes.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         },
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Entry"
-              }
-            }
-          }
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Entry"}}}
         }
       },
       "delete": {
@@ -227,20 +209,22 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "deleted"
-                  ],
-                  "properties": {
-                    "deleted": {
-                      "type": "boolean"
-                    }
-                  }
+                  "required": ["deleted"],
+                  "properties": {"deleted": {"type": "boolean"}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         }
       }
@@ -256,23 +240,22 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "text"
-                  ],
-                  "properties": {
-                    "text": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  }
+                  "required": ["text"],
+                  "properties": {"text": {"type": ["string", "null"]}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         }
       },
@@ -286,34 +269,34 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "saved"
-                  ],
-                  "properties": {
-                    "saved": {
-                      "type": "boolean"
-                    }
-                  }
+                  "required": ["saved"],
+                  "properties": {"saved": {"type": "boolean"}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
           },
           "400": {
-            "description": "Provide text of at most 8192 UTF-8 bytes."
+            "description": "Provide text of at most 8192 UTF-8 bytes.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         },
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Entry"
-              }
-            }
-          }
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Entry"}}}
         }
       },
       "delete": {
@@ -326,20 +309,22 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "deleted"
-                  ],
-                  "properties": {
-                    "deleted": {
-                      "type": "boolean"
-                    }
-                  }
+                  "required": ["deleted"],
+                  "properties": {"deleted": {"type": "boolean"}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         }
       }
@@ -355,26 +340,29 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "text"
-                  ],
-                  "properties": {
-                    "text": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  }
+                  "required": ["text"],
+                  "properties": {"text": {"type": ["string", "null"]}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
           },
           "403": {
-            "description": "Insufficient family access."
+            "description": "Insufficient family access.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         },
         "description": "Select a family with the X-Cell-Workspace transport header. Changes require owner or editor access."
@@ -389,38 +377,42 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "saved"
-                  ],
-                  "properties": {
-                    "saved": {
-                      "type": "boolean"
-                    }
-                  }
+                  "required": ["saved"],
+                  "properties": {"saved": {"type": "boolean"}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
           },
           "403": {
-            "description": "Insufficient family access."
+            "description": "Insufficient family access.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
           },
           "400": {
-            "description": "Provide text of at most 8192 UTF-8 bytes."
+            "description": "Provide text of at most 8192 UTF-8 bytes.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         },
         "description": "Select a family with the X-Cell-Workspace transport header. Changes require owner or editor access.",
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Entry"
-              }
-            }
-          }
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Entry"}}}
         }
       },
       "delete": {
@@ -433,23 +425,29 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "deleted"
-                  ],
-                  "properties": {
-                    "deleted": {
-                      "type": "boolean"
-                    }
-                  }
+                  "required": ["deleted"],
+                  "properties": {"deleted": {"type": "boolean"}}
                 }
               }
             }
           },
           "401": {
-            "description": "Sign in to the selected application."
+            "description": "Sign in to the selected application.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
           },
           "403": {
-            "description": "Insufficient family access."
+            "description": "Insufficient family access.",
+            "content": {
+              "text/plain": {"schema": {"type": "string"}},
+              "application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}
+            }
+          },
+          "default": {
+            "description": "Storage and gateway failures have a machine-readable name. Inspect x-cell-error and x-request-id.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Failure"}}}
           }
         },
         "description": "Select a family with the X-Cell-Workspace transport header. Changes require owner or editor access."
@@ -457,26 +455,19 @@
     }
   },
   "components": {
-    "securitySchemes": {
-      "Reader": {
-        "type": "apiKey",
-        "in": "header",
-        "name": "X-Cell-Session"
-      }
-    },
+    "securitySchemes": {"Reader": {"type": "apiKey", "in": "header", "name": "X-Cell-Session"}},
     "schemas": {
       "Entry": {
         "type": "object",
-        "required": [
-          "text"
-        ],
+        "required": ["text"],
         "properties": {
-          "text": {
-            "type": "string",
-            "description": "At most 8192 UTF-8 bytes.",
-            "maxLength": 8192
-          }
+          "text": {"type": "string", "description": "At most 8192 UTF-8 bytes.", "maxLength": 8192}
         }
+      },
+      "Failure": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {"name": {"type": "string", "minLength": 1}, "request_id": {"type": "string"}}
       }
     }
   }

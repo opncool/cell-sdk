@@ -272,7 +272,7 @@ test("workspace creation exposes stable IDs on a lost reply without retrying", a
     assert.equal(action, "workspace")
     sent.push(data)
     if (sent.length === 1) throw new Error("No reply")
-    return { workspace_id: data.workspace_id, version: 1, name: data.name }
+    return { workspace_id: data.workspace_id, version: 1, name: data.name, operation_id: data.operation_id, phase: "done" }
   })
   const input = { name: "Team", description: "Winter release" }
   const error = await teams.create(input).catch(e => e)
@@ -291,7 +291,20 @@ test("workspace creation exposes stable IDs on a lost reply without retrying", a
 test("workspace actions use explicit scopes, roles and version guards", async () => {
   const id = crypto.randomUUID(), actor = crypto.randomUUID(), offer = crypto.randomUUID()
   const sent = []
-  const teams = workspaceClient(async (_, body) => { sent.push(body); return {} })
+  const teams = workspaceClient(async (_, body) => {
+    sent.push(body)
+    const updated = { workspace_id: id, version: 5, operation_id: body.operation_id, phase: "done" }
+    switch (body.action) {
+      case "change": return { ...updated, account_id: actor, role: body.role }
+      case "transfer": return { ...updated, transfer: { id: offer, account_id: actor } }
+      case "cancel_transfer": return { ...updated, transfer: null }
+      case "accept_transfer": return { ...updated, transfer: null, role: "owner" }
+      case "invite": return { ...updated, invite: { workspace_id: id, role: body.role, id: offer }, secret: "once" }
+      case "accept": return { workspace: { workspace_id: id, version: 5 }, joined: true, operation_id: body.operation_id, phase: "done" }
+      case "delete": return { ...updated, status: "deleted" }
+      default: return updated
+    }
+  })
   const guard = { expected_version: 4 }
   await teams.get(id)
   await teams.update(id, { ...guard, name: "Renamed", description: null })
@@ -373,7 +386,7 @@ test("Mini Program workspace calls reuse the app session and optional UUID sourc
     request({ url, success, header, data }) {
       if (url.endsWith("/workspace")) {
         assert.equal(header["X-Cell-Session"], session)
-        if (data.action === "create") return success({ statusCode: 200, data: { workspace_id: data.workspace_id } })
+        if (data.action === "create") return success({ statusCode: 200, data: { workspace_id: data.workspace_id, version: 1, operation_id: data.operation_id, phase: "done" } })
         return success({ statusCode: 409, data: {
           name: "OWNERSHIP_BLOCKED", data: { workspaces: blockers },
         } })
@@ -383,7 +396,7 @@ test("Mini Program workspace calls reuse the app session and optional UUID sourc
   })
   const [workspace_id, operation_id] = ids
   await client.login()
-  assert.deepEqual(await client.workspaces.create({ name: "Studio" }), { workspace_id, operation_id })
+  assert.deepEqual(await client.workspaces.create({ name: "Studio" }), { workspace_id, version: 1, operation_id, phase: "done" })
   await assert.rejects(client.auth("workspace", { action: "close", operation_id: crypto.randomUUID(), confirm: true }), {
     workspaces: blockers,
   })
@@ -402,8 +415,8 @@ test("Web workspace client uses the same-origin handler and retains safe ownersh
       assert.equal(op.role, "editor")
       assert.equal(op.expected_version, 1)
       return Response.json({
-        workspace_id: op.workspace_id, version: 2,
-        invite: { workspace_id: op.workspace_id, created_by: binding }, secret: "once",
+        workspace_id: op.workspace_id, version: 2, operation_id: op.operation_id, phase: "done",
+        invite: { id: binding, workspace_id: op.workspace_id, created_by: binding, role: op.role }, secret: "once",
       })
     }
     return Response.json({ name: "OWNERSHIP_BLOCKED", data: {
@@ -503,4 +516,133 @@ test("Web login state and session cookies cannot cross regions for a same-named 
     [auth+"start","us-1"], [auth+"complete","us-1"], [auth+"account","us-1"],
     [runtime+"/books/family",undefined],
   ])
+})
+
+test("Web workspace writes reject unreadable and mismatched receipts without replay", async () => {
+  const workspace_id = crypto.randomUUID(), operation_id = crypto.randomUUID()
+  const headers = { "x-request-id": "check-web", "content-type": "application/json" }
+  const payload = { name: "Studio", workspace_id, operation_id }
+  for (const reply of [
+    () => new Response('{"workspace_id":', { headers }),
+    () => new Response("<html>please wait</html>", { headers }),
+    () => new Response(new ReadableStream({ start(controller) { controller.error(new Error("lost body")) } }), { headers }),
+    ...[{}, null, [], { workspace_id }, { workspace_id, version: 0 }, { workspace_id: binding, version: 1 },
+      { workspace_id, version: 1, operation_id: binding, phase: "done" },
+      { workspace_id, version: 1, phase: "done" }, { workspace_id, version: 1, operation_id },
+      { workspace_id, version: 1, operation_id, phase: "rejected" }].map(data => () => Response.json(data, { headers })),
+  ]) {
+    let count = 0
+    const handler = webHandler(config, async () => { count++; return reply() })
+    const client = webClient("/auth", (path, opts) => handler(new Request(config.origin + path, {
+      ...opts, headers: { ...opts.headers, origin: config.origin, cookie: "__Host-cell_app_folio_" + binding + "=" + session },
+    })))
+    await assert.rejects(client.workspaces.create(payload), {
+      code: "OUTCOME_UNKNOWN", operationId: operation_id, workspaceId: workspace_id, requestId: "check-web",
+    })
+    assert.equal(count, 1)
+  }
+})
+
+test("Web clients check the final hop and keep the original IDs on ambiguous writes", async () => {
+  const workspace_id = crypto.randomUUID(), operation_id = crypto.randomUUID()
+  const input = { workspace_id, operation_id, name: "Studio" }
+  const headers = { "x-request-id": "last-hop" }
+  const expected = { code: "OUTCOME_UNKNOWN", requestId: "last-hop", operationId: operation_id }
+  for (const reply of [
+    () => Response.json({ ...input, version: 1, phase: "rejected" }, { headers }),
+    () => Response.json({ ...input, version: 2, phase: "done" }, { headers }),
+    () => new Response("upstream timeout", { status: 504, headers }),
+    () => new Response("{", { headers }),
+  ]) {
+    const client = webClient("/auth", async () => reply())
+    await assert.rejects(client.auth("workspace", { action: "create", ...input }), expected)
+    await assert.rejects(client.workspaces.create(input), { ...expected, workspaceId: workspace_id })
+  }
+  const offline = webClient("/auth", async () => { throw new TypeError("connection lost") })
+  await assert.rejects(offline.auth("workspace", { action: "close", operation_id, confirm: true }),
+    { code: "OUTCOME_UNKNOWN", operationId: operation_id })
+  const handler = webHandler(config, async () => new Response("{", { headers }))
+  const res = await handler(new Request(config.origin + "/auth", {
+    method: "POST", headers: { origin: config.origin, "x-cell-intent": "app",
+      cookie: "__Host-cell_app_folio_" + binding + "=" + session },
+    body: JSON.stringify({ action: "workspace", data: { action: "create", ...input } }),
+  }))
+  assert.equal(res.status, 502)
+  assert.deepEqual(await res.json(), { code: "OUTCOME_UNKNOWN", operation_id })
+})
+
+test("Mini Program writes need matching receipts and retain request correlation", async () => {
+  const workspace_id = crypto.randomUUID(), operation_id = crypto.randomUUID()
+  const input = { name: "Studio", workspace_id, operation_id }
+  let response, writes = 0
+  const client = miniProgram(config, {
+    login: ({ success }) => success({ code: "once" }),
+    request({ url, success, fail }) {
+      if (!url.endsWith("/workspace")) return success({ statusCode: 200, data: { binding_id: binding, session_token: session } })
+      writes++
+      if (!response) return fail()
+      success({ ...response, header: { "X-Request-Id": "check-app" } })
+    },
+  })
+  await client.login()
+  const ids = { operationId: operation_id, workspaceId: workspace_id, requestId: "check-app" }
+  for (const data of [null, {}, "invalid", { workspace_id: binding, version: 1 }]) {
+    response = { statusCode: 200, data }
+    await assert.rejects(client.workspaces.create(input), { code: "OUTCOME_UNKNOWN", ...ids })
+  }
+  response = { statusCode: 202, data: { operation_id, status: "pending" } }
+  await assert.rejects(client.workspaces.create(input), { code: "OPERATION_PENDING", ...ids })
+  response = { statusCode: 200, data: { workspace_id, version: 1, name: input.name, operation_id, phase: "done" } }
+  assert.equal((await client.workspaces.create(input)).workspace_id, workspace_id)
+  assert.equal(writes, 6)
+  response = null
+  await assert.rejects(client.auth("workspace", { action: "close", operation_id, confirm: true }),
+    { code: "OUTCOME_UNKNOWN", operationId: operation_id })
+  assert.equal(writes, 7)
+})
+
+test("custom transports cannot acknowledge a different or unconfirmed operation", async () => {
+  const workspace_id = crypto.randomUUID(), operation_id = crypto.randomUUID()
+  const opts = { expected_version: 2, operation_id, confirm: true }
+  const valid = { workspace_id, version: 3, status: "deleted", operation_id, phase: "done" }
+  for (const reply of [
+    { ...valid, status: "active" }, { ...valid, version: 2 }, { ...valid, version: 4 }, { ...valid, version: 1.5 },
+    { ...valid, operation_id: binding }, { ...valid, workspace_id: binding }, null,
+  ]) {
+    const teams = workspaceClient(async () => reply)
+    await assert.rejects(teams.delete(workspace_id, opts), {
+      code: "OUTCOME_UNKNOWN", operationId: operation_id, workspaceId: workspace_id,
+    })
+  }
+  await assert.rejects(workspaceClient(async () => { throw Object.freeze(new Error("lost")) })
+    .delete(workspace_id, opts), { code: "OUTCOME_UNKNOWN", operationId: operation_id, workspaceId: workspace_id })
+  const conflict = Object.freeze(Object.assign(new Error("conflict"), {
+    status: 409, code: "STALE_VERSION", requestId: "app-trace",
+  }))
+  await assert.rejects(workspaceClient(async () => { throw conflict }).delete(workspace_id, opts), {
+    status: 409, code: "STALE_VERSION", requestId: "app-trace",
+    operationId: operation_id, workspaceId: workspace_id,
+  })
+  await assert.rejects(workspaceClient(async () => ({ ...valid, phase: "accepted" }))
+    .delete(workspace_id, opts), { code: "OPERATION_PENDING", operationId: operation_id })
+  assert.deepEqual(await workspaceClient(async () => valid).delete(workspace_id, opts), { ...valid, operation_id })
+})
+
+test("a dropped upstream write keeps the original operation and workspace IDs", async () => {
+  const operation_id = crypto.randomUUID(), workspace_id = crypto.randomUUID()
+  const handler = webHandler(config, async () => { throw new TypeError("synthetic upstream disconnect") })
+  const client = webClient("/auth", (path, opts) => handler(new Request(config.origin + path, {
+    ...opts, headers: { ...opts.headers, origin: config.origin, cookie: "__Host-cell_app_folio_" + binding + "=" + session },
+  })))
+  await assert.rejects(client.workspaces.create({ name: "team", workspace_id, operation_id }), {
+    code: "OUTCOME_UNKNOWN", operationId: operation_id, workspaceId: workspace_id,
+  })
+})
+
+test("an invite or ownership transfer needs its action-specific receipt", async () => {
+  const op = { operation_id: crypto.randomUUID(), expected_version: 1 }
+  const teams = workspaceClient(async () => ({ workspace_id: binding, version: 2, operation_id: op.operation_id, phase: "done" }))
+  await assert.rejects(teams.invite(binding, { ...op, role: "viewer" }), { code: "OUTCOME_UNKNOWN" })
+  await assert.rejects(teams.transfer(binding, crypto.randomUUID(), op), { code: "OUTCOME_UNKNOWN" })
+  await assert.rejects(teams.accept("once", op), { code: "OUTCOME_UNKNOWN" })
 })

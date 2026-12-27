@@ -95,10 +95,14 @@
             "description": "Attachment. Only the original content encoding and ETag may be returned from upstream.",
             "content": { "application/octet-stream": {} }
           },
-          "400": { "description": "Missing URL." },
-          "502": { "description": "Upstream status other than 200 or request failure. A platform size limit may also return 502." },
-          "504": { "description": "Upstream timeout or execution deadline." },
-          "default": { "description": "Platform error with x-cell-error and x-request-id headers." }
+          "400": { "description": "Missing URL.",
+            "content": {"text/plain": {"schema": {"type": "string"}}, "application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}} },
+          "502": { "description": "Upstream status other than 200 or request failure. A platform size limit may also return 502.",
+            "content": {"text/plain": {"schema": {"type": "string"}}, "application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}} },
+          "504": { "description": "Upstream timeout or execution deadline.",
+            "content": {"text/plain": {"schema": {"type": "string"}}, "application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}} },
+          "default": { "description": "Platform error with x-cell-error and x-request-id headers.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}} }
         }
       }
     },

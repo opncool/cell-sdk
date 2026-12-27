@@ -94,16 +94,23 @@ ordered array of sort keys in `order_by`. Results include `items`, `page_index`,
 
 - For every change to an existing workspace except accepting an invitation,
   pass the `version` returned by `get(id)` as `expected_version`. Invitation,
-  membership, profile and ownership changes advance the same version. On a
+  membership, profile and ownership changes advance the same version by one.
+  A new Workspace starts at version 1. On a
   conflict, reload the workspace and ask the user to review their change.
-- Writes generate a fresh `operation_id` and return it with the result. Creation
+- Writes generate a fresh `operation_id`. A confirmed response includes the
+  same ID, `phase: "done"`, and the result for the requested Workspace.
+  The SDK checks the version and the fields for each action. Creation
   also generates `workspace_id`. You can supply these UUIDs in the method's
   options. For `accept`, pass `{ operation_id }` as the second argument.
   If Web Crypto is unavailable in a Mini Program, inject a secure
   `randomUUID` function in its config or provide IDs yourself.
-- After a timeout, preserve `error.operationId` and `error.workspaceId` and
-  check the result before retrying the same operation. Use the same IDs and
-  payload. Avoid retrying invitations blindly. A lost secret cannot be redisplayed.
+- A timeout, an unreadable response or a mismatched receipt yields
+  `OUTCOME_UNKNOWN`. HTTP 202 or a pending phase yields `OPERATION_PENDING`.
+  Keep `error.operationId`, `error.workspaceId` and any `error.requestId`.
+  Inspect the Workspace, membership or invitation history in the same
+  application before acting. The platform CLI cannot look up these IDs.
+  An authorized replay uses the original IDs, session and payload. An
+  invitation secret is issued once. Avoid automatic resubmission.
   Review outstanding invitations and revoke the unused one before replacing it.
 - On `OWNERSHIP_BLOCKED` during account closure, show `error.workspaces` so
   the user can transfer ownership. Each row has `workspace_id`, `name`, `status`

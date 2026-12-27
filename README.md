@@ -62,16 +62,9 @@ rustup target add wasm32-wasip2
 
 ## Deploy to Cell Cloud
 
-From your project directory, use a `cell` executable on your `PATH`. Choose an available Space name in place of `alpha`.
+You can build and package without an account. Run `cell pack` from your project directory. Check the artifact path, digests and `mcp_unsupported` list.
 
-```sh
-cell pack --output hello.tar.gz
-cell login
-cell space create alpha
-cell deploy --space alpha --cell hello hello.tar.gz
-```
-
-Approve the CLI session in your browser. Deploying to an existing Cell activates the new version. The [first deployment guide](docs/development.md#first-cloud) covers private calls and verification. See [cloud management](docs/development.md#cloud) for secrets, permissions, release history, and rollback.
+When ready to publish, follow [the private deployment walkthrough](docs/development.md#first-cloud). Approve login in a trusted browser. Check the target region, Space ID, role and active version before proceeding. Deployment activates the new release by default. A first deployment can issue an access secret once. Store the receipt privately. The [management guide](docs/development.md#management-api) covers [operation receipts](docs/development.md#operation-receipts), [pagination](docs/development.md#pagination) and [platform MCP](docs/development.md#platform-mcp).
 
 ## Work with a coding agent
 

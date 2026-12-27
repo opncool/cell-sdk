@@ -81,10 +81,7 @@ async fn seed() -> Result<Value> {
 }
 
 async fn report(input: &Value) -> Result<Value> {
-    let page_index = input
-        .get("page_index")
-        .map_or(Some(0), Value::as_u64)
-        .ok_or_else(invalid)?;
+    let page_index = super::page_index(input)?;
     let lean = super::no_total(input)?;
     let customers = resources::open_table::<Customer>().await?;
     let orders = resources::open_table::<Order>().await?;
