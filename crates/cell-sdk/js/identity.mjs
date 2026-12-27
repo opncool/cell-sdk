@@ -15,10 +15,15 @@ function pathOf(cell, path) {
     throw new Error("Invalid path")
   return name(cell) + path
 }
-function endpoints({ api = "https://api.cell.cool", runtime, space }) {
+function endpoints({ api = "https://api.cell.cool", runtime, space, region = "run" }) {
   name(space)
+  if (!/^[a-z]/.test(name(region))) throw new Error("Invalid region")
+  if (region !== "run" && !runtime) throw new Error("Regional runtime is required")
   const host = origin(runtime ?? ("https://" + space + ".run.cell.cool"))
+  if (region !== "run" && host.startsWith("https:") && !host.startsWith("https://" + space + "." + region + "."))
+    throw new Error("Runtime does not match this Space and region")
   return {
+    region,
     auth: origin(api) + "/applications/" + name(space) + "/auth/",
     cell: host + (host.startsWith("http:") ? "/" + space : "") + "/",
   }
@@ -58,6 +63,7 @@ export function miniProgram(config, wx) {
   let session, loginPromise, generation = 0
   function send(destination, data, method = "POST", token, workspace, action) {
     const header = { "content-type": "application/json" }
+    if (action && url.region !== "run") header["X-Cell-Region"] = url.region
     if (token) header["X-Cell-Session"] = token
     if (workspace) header["X-Cell-Workspace"] = workspace
     return new Promise((resolve, reject) => wx.request({
@@ -141,6 +147,7 @@ export function webHandler(config, transport = fetch) {
   const applications = new Set([name(config.applicationId), ...(config.additionalApplicationIds ?? []).map(name)])
   const key = "__Host-cell_app_" + name(config.space) + "_" + name(config.applicationId)
     + (config.bindingId ? "_" + name(config.bindingId) : "")
+    + (url.region === "run" ? "" : "_region_" + url.region)
   const flow = key + "_flow"
   const settings = "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age="
   const target = { application_id: config.applicationId, binding_id: config.bindingId,
@@ -164,6 +171,7 @@ export function webHandler(config, transport = fetch) {
       if (!data || typeof data !== "object" || Array.isArray(data)) return respond({}, 400)
       async function send(destination, payload, authenticated, verb = "POST") {
         const headers = { "content-type": "application/json", origin: site }
+        if (action !== "request" && url.region !== "run") headers["x-cell-region"] = url.region
         if (authenticated) {
           if (!scoped(token, target.binding_id)) fail(401)
           headers["x-cell-session"] = token

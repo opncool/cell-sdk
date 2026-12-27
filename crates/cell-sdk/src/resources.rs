@@ -103,7 +103,7 @@ pub struct Paged<T> {
     pub total_items: u64,
     pub total_pages: u64,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Page<T> {
     pub items: Vec<T>,
     pub page_index: u64,
@@ -640,6 +640,25 @@ impl Handle {
         };
         self.call("update", conditional(body, if_version)).await
     }
+    /// Browse a table or document collection without counting all matches.
+    /// Follow `has_more` even when the last page is full. Use `query` or
+    /// `call("list", ...)` if the page and total must share a snapshot.
+    pub async fn browse(&self, mut args: Value) -> Result<Page<Value>> {
+        let action = match self.model {
+            Model::Tables => "query",
+            Model::Documents => "list",
+            _ => return Err(Error::local("INVALID_MODEL")),
+        };
+        let body = args
+            .as_object_mut()
+            .ok_or_else(|| Error::local("INVALID_REQUEST"))?;
+        if body.get("no_total").is_some_and(|v| v != true) {
+            return Err(Error::local("INVALID_REQUEST"));
+        }
+        body.insert("no_total".into(), true.into());
+        decode(self.call(action, args).await?)
+    }
+
     pub async fn query(&self, args: Value) -> Result<Value> {
         self.table_only()?;
         self.call("query", args).await
@@ -741,6 +760,35 @@ mod scope_tests {
         rejected(collection.query(json!({})));
         rejected(collection.plan(json!({})));
         rejected(collection.apply(json!({})));
+    }
+
+    #[test]
+    fn browse_requires_a_continuation_flag_and_rejects_conflicting_options() {
+        for model in [Model::Tables, Model::Documents] {
+            let handle = Handle {
+                model,
+                id: "records".into(),
+                view: "1".into(),
+                data_scope: DataScope::Space,
+            };
+            for input in [
+                json!({"no_total":false}),
+                json!({"no_total":0}),
+                Value::Null,
+            ] {
+                let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+                let std::task::Poll::Ready(Err(error)) =
+                    std::pin::pin!(handle.browse(input)).poll(&mut cx)
+                else {
+                    panic!("invalid input reached host");
+                };
+                assert_eq!(error.name, "INVALID_REQUEST");
+            }
+        }
+        let mut page = json!({"items":[1],"page_size":1,"page_index":0});
+        assert!(decode::<Page<Value>>(page.clone()).is_err());
+        page["has_more"] = false.into();
+        assert!(!decode::<Page<Value>>(page).unwrap().has_more);
     }
 
     #[test]

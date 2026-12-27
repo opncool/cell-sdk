@@ -8,8 +8,8 @@ description: Inspect checkout settings and exercise Space-scoped storage in a te
 Use the supplied private Cell base URL and pass the access secret as an HTTP header. The OpenAPI document lives at `_cell/openapi.json`.
 
 - `GET /` validates payment settings and returns only the banner, promotion and timeout. Missing or invalid values yield HTTP 422.
-- `POST /views` increments the shared view counter. Every call changes its value.
-- `POST /inventory` opens or creates the inventory table and queries its first page.
+- `POST /views` increments the shared view counter. Pass a nonempty `sku` to increment only that product's independent counter instead. Each call changes the selected counter.
+- `POST /inventory` opens or creates the inventory table and queries its first page. Both inventory and order reports use `has_more` by default. Send `"no_total": false` to get exact totals with the page.
 - `POST /order` creates an order and reserves two units of the demo SKU atomically. `POST /order/transaction` uses the interactive transaction API for the same operation. Initialize inventory with at least two demo units first.
 - `POST /stream` replaces the capacity storage key `checkout/sample` with 1 MiB of demonstration bytes and reads the data back.
 

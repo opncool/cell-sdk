@@ -38,11 +38,46 @@ impl resources::TableModel for Inventory {
         },"primary":["sku"]})
     }
 }
-async fn inventory() -> resources::Result<Value> {
+fn no_total(input: &Value) -> resources::Result<bool> {
+    input
+        .get("no_total")
+        .map_or(Some(true), Value::as_bool)
+        .ok_or_else(invalid)
+}
+
+async fn page(handle: &resources::Handle, query: Value, lean: bool) -> resources::Result<Value> {
+    if lean {
+        Ok(json!(handle.browse(query).await?))
+    } else {
+        handle.query(query).await
+    }
+}
+
+async fn views(input: &Value) -> resources::Result<Value> {
+    // Product views are independent counters. The store-wide counter keeps
+    // its original key and still returns a single atomic running total.
+    let key = match input.get("sku") {
+        None => "checkout/views".to_owned(),
+        Some(_) => {
+            let sku = recipes::field(input, "sku")?;
+            if sku.len() > 128 || sku.contains('\0') {
+                return Err(invalid());
+            }
+            format!("checkout/views/sku/{sku}")
+        }
+    };
+    resources::kv().incr(&key, 1).await
+}
+
+async fn inventory(input: &Value) -> resources::Result<Value> {
+    let lean = no_total(input)?;
     let stock = resources::open_or_create_table::<Inventory>().await?;
-    stock
-        .query(json!({"pos":{"page_index":0,"page_size":20,"order_by":["sku.asc"]}}))
-        .await
+    page(
+        &stock,
+        json!({"pos":{"page_index":0,"page_size":20,"order_by":["sku.asc"]}}),
+        lean,
+    )
+    .await
 }
 
 /// The order and stock change form one transaction. A failed availability
@@ -118,8 +153,8 @@ async fn handle(req: Request) -> Response {
         "/order" => order(false).await,
         "/order/transaction" => order(true).await,
         "/stream" => stream_roundtrip().await,
-        "/views" => resources::kv().incr("checkout/views", 1).await,
-        "/inventory" => inventory().await,
+        "/views" => views(&input).await,
+        "/inventory" => inventory(&input).await,
         "/" => {
             return match settings() {
                 Ok(options) => Response::json(200, &options),

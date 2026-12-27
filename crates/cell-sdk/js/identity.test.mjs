@@ -430,3 +430,77 @@ test("Web workspace client uses the same-origin handler and retains safe ownersh
     workspaces: blockers,
   })
 })
+
+test("the Mini Program pins regional login and keeps routing headers off application requests", async () => {
+  const runtime = "https://folio.us-1.example.test"
+  const options = { ...config, region: "us-1", runtime, bindingId: binding }
+  for (const value of [
+    { ...options, region: "" },
+    { ...options, region: "us-1\nother" },
+    { ...options, runtime: undefined },
+    { ...options, runtime: "https://folio.run.example.test" },
+    { ...options, runtime: "https://sibling.us-1.example.test" },
+  ]) assert.throws(() => miniProgram(value, {}))
+
+  const seen = []
+  const client = miniProgram(options, {
+    login: ({ success }) => success({ code: "test" }),
+    request: ({ url, header, success }) => {
+      const action = url.split("/").at(-1)
+      seen.push([url,header["X-Cell-Region"]])
+      success({ statusCode: 200, data: {
+        binding_id: binding, session_token: session, account: { id: 1 },
+        ...(action === "revoke" && { status: "confirmed", revoked: true }),
+      } })
+    },
+  })
+  await client.auth("applications")
+  await client.login()
+  await client.auth("account")
+  await client.request("books", "/family")
+  await client.logout()
+  const auth = "https://api.cell.cool/applications/folio/auth/"
+  assert.deepEqual(seen, [
+    [auth + "applications", "us-1"], [auth + "start", "us-1"], [auth + "complete", "us-1"],
+    [auth + "account", "us-1"], [runtime + "/books/family", undefined], [auth + "revoke", "us-1"],
+  ])
+})
+
+test("Web login state and session cookies cannot cross regions for a same-named Space", async () => {
+  const runtime = "https://folio.us-1.example.test"
+  const regional = { ...config, runtime, region: "us-1", bindingId: binding }
+  const consent = "https://console.example.test/app/authorize-app?state=test&region=us-1"
+  const calls = []
+  const app = webHandler(regional, async (url, options) => {
+    calls.push([url, options.headers["x-cell-region"]])
+    if (url.endsWith("/start")) return Response.json({
+      authorization_url: consent, binding: "nonce", state: "test", binding_id: binding,
+    })
+    if (url.endsWith("/complete")) return Response.json({
+      session_token: session, account: { id: 1 }, session: { expires_at: new Date(Date.now() + 60000) },
+    })
+    return Response.json({ ok: true })
+  })
+  const other = webHandler({ ...regional, runtime: "https://folio.hk-1.example.test", region:"hk-1" },
+    () => { throw new Error("The foreign session must not reach a service") })
+  const post = (handler, body, cookie = "") =>
+    handler(new Request(config.origin, {
+      method: "POST", headers: { origin: config.origin, cookie, "x-cell-intent": "app" },
+      body: JSON.stringify(body),
+    }))
+  const start = await post(app, { action: "start", region: "hk-1" })
+  assert.equal((await start.json()).authorization_url, consent)
+  const flow = start.headers.get("set-cookie").split(";")[0]
+  const complete = { action: "complete", data: { state:"test", code:"code" } }
+  assert.equal((await post(other, complete, flow)).status, 403)
+  const response = await post(app, complete, flow)
+  const cookie = response.headers.getSetCookie().find(v => v.includes(session)).split(";")[0]
+  assert.equal((await post(other, {action: "account"}, cookie)).status, 401)
+  assert.equal((await post(app, {action:"account"}, cookie)).status, 200)
+  assert.equal((await post(app, {action:"request", method:"GET", cell:"books", path:"/family"}, cookie)).status, 200)
+  const auth = "https://api.cell.cool/applications/folio/auth/"
+  assert.deepEqual(calls, [
+    [auth+"start","us-1"], [auth+"complete","us-1"], [auth+"account","us-1"],
+    [runtime+"/books/family",undefined],
+  ])
+})

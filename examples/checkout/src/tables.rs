@@ -85,18 +85,16 @@ async fn report(input: &Value) -> Result<Value> {
         .get("page_index")
         .map_or(Some(0), Value::as_u64)
         .ok_or_else(invalid)?;
-    let no_total = input
-        .get("no_total")
-        .map_or(Some(false), Value::as_bool)
-        .ok_or_else(invalid)?;
+    let lean = super::no_total(input)?;
     let customers = resources::open_table::<Customer>().await?;
     let orders = resources::open_table::<Order>().await?;
     let lines = resources::open_table::<Line>().await?;
     let customer = customers.call("get", json!({"key":{"code":"c-1"}})).await?;
 
     // The first three fields of the index are equalities, the last is a time range.
-    let recent = orders
-        .query(json!({
+    let recent = super::page(
+        &orders,
+        json!({
             "joins":[{"field":"customer","as":"buyer"}],
             "filter":[
                 {"field":"shop_id","op":"eq","value":"shop-1"},
@@ -106,18 +104,19 @@ async fn report(input: &Value) -> Result<Value> {
             ],
             "select":["order_no","created_at","buyer.name"],
             "pos":Pos {page_index:0, page_size:10, order_by:vec!["created_at.desc".into()]}
-        }))
-        .await?;
+        }),
+        lean,
+    )
+    .await?;
 
     // The service follows both references in a single paginated query.
-    let detail = lines.query(json!({
+    let detail = super::page(&lines, json!({
         "joins":[{"field":"order_ref","as":"parent"},{"from":"parent","field":"customer","as":"buyer"}],
         "filter":[{"field":"parent.shop_id","op":"eq","value":"shop-1"},
                   {"field":"parent.order_no","op":"eq","value":"web-0042"}],
         "select":["line_no","product","parent.order_no","buyer.name"],
-        "pos":Pos {page_index, page_size:2, order_by:vec!["line_no.asc".into()]},
-        "no_total":no_total
-    })).await?;
+        "pos":Pos {page_index, page_size:2, order_by:vec!["line_no.asc".into()]}
+    }), lean).await?;
     Ok(json!({"orders":recent,"lines":detail}))
 }
 

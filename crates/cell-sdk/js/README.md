@@ -1,8 +1,13 @@
 # Cell identity for JavaScript
 
 Copy [identity.mjs](identity.mjs) with its [TypeScript declarations](identity.d.mts).
-The module has no external dependencies. See [application sign-in](../../../docs/development.md#application-identity)
+The module has no external dependencies. See [application sign-in](https://github.com/opncool/cell-sdk/blob/main/docs/development.md#application-identity)
 for Realm binding, provider registration and the full callback flow.
+
+For the [regional preview](https://github.com/opncool/cell-sdk/blob/main/docs/development.md#cloud-regions), copy
+`region` and `runtime` together from your Space's integration settings.
+Configure both on the server or in the Mini Program. Keep the entire returned
+authorization URL, including the region. Omitting `region` selects `run`.
 
 ## Choose a client
 

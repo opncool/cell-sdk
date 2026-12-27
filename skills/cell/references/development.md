@@ -4,7 +4,7 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](#managed-resources).
 
-This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.17.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
+This handbook covers the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.18.0`. You can [test the SDK from source](#examples) with Rust and Cargo alone. Running a service locally, packaging it, and deploying it require the Cell CLI.
 
 <a id="first-cell"></a>
 
@@ -30,9 +30,11 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolch
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-**Match the CLI to the SDK.** This guide covers [v0.17.0](https://github.com/opncool/cell-sdk/releases/tag/v0.17.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
+**Match the CLI to the SDK.** This guide covers [v0.18.0](https://github.com/opncool/cell-sdk/releases/tag/v0.18.0). The release includes archives for Apple Silicon, Linux x64 and Windows x64, plus `SHA256SUMS`. If you already have a matching executable on `PATH`, skip the installer. You can also [test the SDK and examples from source](#examples) or [initialize a project from a local checkout](#standalone-project).
 
-**Upgrading to v0.17.0.** Update the CLI and SDK together. For invite-only registration, update your web or Mini Program sign-in flow to [accept invitation codes](#registration-invitations). Existing users can sign in without a code.
+**Upgrading to v0.18.0.** Update the CLI and SDK together. The checkout example now returns `has_more` by default on `/inventory` and `/orders/report`. Send `"no_total": false` if your client needs [exact totals](#resources-live). For [regional deployments](#cloud-regions), check which regions your endpoint offers before setting `--region` or `CELL_REGION`. Leave both unset for an older API.
+
+**From versions before v0.17.0.** For invite-only registration, update your web or Mini Program sign-in flow to [accept invitation codes](#registration-invitations). Existing users can sign in without a code.
 
 **From versions before v0.16.0.** For [managed resources](#managed-resources), create document collections with an optional description, remove document schemas and use Tables for indexed queries. Use `kv().get()` for values or `kv().get_entry()` for metadata. Back up existing local data before resetting `.cell/resources` if the CLI reports that the local store needs a reset.
 
@@ -121,7 +123,7 @@ cell login && cell me && cell space list
 
 `cell login` tries to open your browser and prints a one-time link to stderr. To open the link manually, paste it directly into your browser's address bar. If the link expires or the command times out, run `cell login` again and use the new link. Your package is still valid. Keep authorization links and receipts out of chat, shell history, and logs.
 
-**Choose a Space.** Review your plan, quotas, and available Spaces. Pick one where you're an Owner or Editor, or create one within your quota. New Space names must be globally unique. Use lowercase letters and digits, with optional hyphens between them. Get approval before making a purchase or upgrading a plan.
+**Choose a Space.** Review your plan, quotas, and available Spaces. Pick one where you're an Owner or Editor, or create one within your quota. Choose a name that is available in the target [region](#cloud-regions). Use lowercase letters and digits, with optional hyphens between them. Get approval before making a purchase or upgrading a plan.
 
 The next commands use a POSIX shell and `jq`. Create a private directory outside the project, note its path for future tests, then enter the Space name in the same terminal. In PowerShell, use `$SPACE = Read-Host 'Space name'`, set `$RECEIPTS` to a new private directory, and parse receipts with `ConvertFrom-Json`.
 
@@ -745,7 +747,7 @@ In `invoke --json`, `status` is the outer HTTP status, `business_status` is the 
 
 ## Add user sign-in to a Cell
 
-Version 0.17.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
+Version 0.18.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Put the matching CLI on your PATH, run `cell login` and deploy the example in your own Space. Replace `reader-demo` with its name throughout.
 
 ```sh
 cell pack --manifest-dir examples/folio --output folio.tar.gz
@@ -887,6 +889,8 @@ In **App identity → Workspaces**, a Realm administrator can inspect membership
 
 Custom clients POST JSON to `/applications/{space}/auth/{action}`. SDK clients can pin trusted `api` and `runtime` origins at initialization. Use the Space runtime domain for HTTPS. For local loopback HTTP, the SDK adds the Space name to the path.
 
+**Regional preview.** For a [Space outside the default region](#cloud-regions), use the JavaScript SDK in this kit and copy the integration settings from **App identity**. Supply both `region` and the Space's `runtime` origin to `webHandler` or `miniProgram`. Both use the shared management API for authentication and the selected runtime for Cell calls. Custom clients must send `X-Cell-Region` with each application authentication request. Follow the returned authorization URL intact. The original SDK examples use `run` by default.
+
 | Action | Request and result |
 | --- | --- |
 | `applications`, `start` | List instances using `binding_id` or the default binding. Start with `application_id`. For web sign-in include the registered Origin and `redirect_uri`. Save the returned `binding_id`, `binding` and `state`. |
@@ -902,6 +906,10 @@ Sign in again after an authentication endpoint returns 401. A service 401 may al
 ## Deploy to Cell Cloud
 
 Use the same `cell` CLI to develop locally, package a service and deploy it to [Cell Cloud](https://cell.cool/). The public management API defaults to `https://api.cell.cool`. Cell manages accounts, quotas, artifact storage and deployment.
+
+Before uploading code or data, review the [acceptable use policy](https://cell.cool/terms/#acceptable-use) and [restricted workloads](https://cell.cool/terms/#restricted-data). These rules apply to private and public services, including automated deployments. Use synthetic records for demos. Do not put medical records, payment card data, biometrics or other restricted data in requests, files or logs.
+
+If the API returns `CELL_RESTRICTED`, open the Cell details in the console for the case ID. [Request a review or report abuse](https://cell.cool/terms/#report-abuse) with the public hostname and Cell name. Omit credentials, query strings and personal data.
 
 <a id="login"></a>
 
@@ -936,6 +944,25 @@ Use `--config` or `CELL_CONFIG` to override `$XDG_CONFIG_HOME/cell/config.json`.
 
 Local `init`, `dev`, `invoke`, `pack` and `schema` commands run without reading your cloud identity or Space. `CELL_ACCESS_SECRET` authenticates calls to protected services independently of your management session.
 
+<a id="cloud-regions"></a>
+
+### Choose a cloud region (preview)
+
+The CLI supports region selection on endpoints that publish a region directory. Run `cell regions` to check availability. If your endpoint has no directory, leave `--region` and `CELL_REGION` unset to use the default region, `run`.
+
+In a signed-in shell, run these commands from any directory. Replace `alpha` with an accessible Space in the selected region.
+
+```sh
+cell regions
+cell --region run space list
+cell --region run space use alpha
+cell --region run space current --json
+```
+
+For a cloud command, `--region` takes precedence over `CELL_REGION`. Omitting both selects `run`. An empty, invalid or unavailable region stops the operation. Each account and API endpoint has a separate saved Space per region. A selection saved before this feature applies only to `run`. Login stays shared. Local development needs no region.
+
+In the console, choose a region in the Space menu, then select a Space. Changing regions clears the current target in that tab. Two Spaces may share a name across regions. Before writing or deploying, check the region, Space UUID, name and runtime domain. In automation, pin the UUID with `--space` and supply the same region on every command, including retries. Use the returned HTTP and MCP URLs. If a target doesn't match, stop and check access. Keep invitations in their original region.
+
 ### Share and manage a Space
 
 As an Owner, run `cell invite create --space alpha --role editor` and send the single-use link to the intended recipient. Links expire after one day by default. You can set an expiry or revoke an invitation. A signed-in user must confirm acceptance. The first successful join consumes the link. Previews and visits by existing members leave it valid. Use `member list/update/remove/leave` to manage membership or leave. Ownership transfer is unavailable.
@@ -966,7 +993,7 @@ Expiry or a confirmed purge starts irreversible cleanup. Cell reserves the name 
 
 #### Close your account
 
-Check the account and any blockers under account security or with `cell account close`. All Spaces you own must finish cleanup, including any still in recovery. Transfer or delete application Realms you personally own under account preferences. Platform administrators manage platform Realms. Membership in someone else's Space doesn't block closure. If a request fails these checks, submit it again once the blockers are gone.
+Check the account and any blockers under account security or with `cell account close`. All Spaces you own must finish cleanup, including any still in recovery. Transfer or delete application Realms you personally own under **Account settings → Realms**. Platform administrators manage platform Realms. Membership in someone else's Space doesn't block closure. If a request fails these checks, submit it again once the blockers are gone.
 
 Review the account ID and consequences, then confirm in the console or run `cell account close --confirm-account <ACCOUNT_ID>`. You must have authenticated within the last ten minutes. If prompted, reauthenticate in the browser and run `cell login` for a fresh CLI session. Closure immediately revokes all sessions, removes profile and sign-in identities, and leaves other Spaces while preserving shared work. Closure is permanent. Signing up again creates a new account ID.
 
@@ -1005,7 +1032,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.17.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.18.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"
@@ -1024,6 +1051,7 @@ cell space domain unbind --binding-id "$BINDING_ID" --space "$SPACE_ID"
 | `operation <UUID>` | Check the original operation with a valid session for the same account, including unconfirmed remote revocation during logout |
 | `sessions list/revoke` / `account get/close` | Manage your sessions and account |
 | `member list/update/remove/leave` / `invite create/list/revoke/preview/accept` | Manage Space membership and invitations |
+| `regions` | List the [regions](#cloud-regions) available on this endpoint |
 | `space list/create/get/use/current` | Create and select a Space, inspect quotas |
 | `space delete/restore/purge` | Delete, restore or permanently remove a Space |
 | `space suspend/resume/audit/rotate-secret` | Suspend or resume hosting, review audit events or rotate the Space credential |
@@ -1143,7 +1171,7 @@ curl --config "$CURL_CONFIG" --fail --get "$CELL_BASE/download" \
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.17.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
+`v0.18.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). Later examples marked as pseudocode illustrate design choices. For exact signatures, use the SDK types for your version.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
@@ -1249,7 +1277,7 @@ cell invoke -X POST /inventory
 cell invoke -X POST /stream
 ```
 
-The home page returns display settings only and preserves the empty banner. Each call to `/views` increments the same counter. `/inventory` opens or creates the inventory table and queries the first page. `/stream` writes and reads 1 MiB of test data in chunks.
+The home page returns display settings only and preserves the empty banner. Calling `/views` increments the shared counter. Supplying a `sku` increments only the counter for that product. `/inventory` opens or creates the inventory table and queries the first page. `/stream` writes and reads 1 MiB of test data in chunks.
 
 Once the session is ready, scripts can populate data without calling the handler. `cell resource <RESOURCE> <ACTION> --input -` reads a JSON object on stdin. You can pass a filename instead. Omitting `--input` sends an empty object. From another directory, use `--manifest-dir` to select the running project. For binary content, use SDK streams or the HTTP endpoints below.
 
@@ -1329,7 +1357,7 @@ In WIT package `cell:platform@1.0.0`, the `application` world imports `resources
 | `tables` and `documents` | Use `name` with `open`, `open_or_create` and `inspect`. For a table, supply `schema` with fields and a primary key. For a collection, supply an optional `description` directly. Use `id` with `get`, `delete` and `delete_if_version`. The last also requires `if_version`. |
 | `tables` | `insert` takes `values`. `get` and `update` can also use a business `key` object. Supply `changes` or `increment` for updates. `filter` supports `eq/ne/lt/lte/gt/gte`. With `required: true`, zero matches roll back the operation. For `upsert`, provide `conflict_target` (such as `primary`), `values` and `changes`. `query` and `count` accept `filter`. Declare a reference with `{"type":"reference","table":"customers"}` and use `"joins":[{"field":"customer","as":"buyer"}]` to follow it. |
 | `documents` | `insert` takes `value`. `put` takes `id` and a complete `value`. For `update`, send `id`, `if_version` and `patch`. Put `set` and `remove` alongside `patch`, as in `{"name":"orders","id":"<ID>","if_version":"<VERSION>","patch":{"qty":3},"set":[{"path":["meta","tag"],"value":null}],"remove":[["draft"]]}`. A `set` inside `patch` is a normal property. Use `list` to page by ID and `count` for the total. Neither accepts filters. |
-| Pagination and types | `pos.page_index` starts at 0. `page_size` ranges from 1 to 1000 and defaults to 50. `order_by` lists fields and directions in priority order. Standard pages include `total_items` and `total_pages`. A top-level `no_total: true` on a table query or document list replaces the totals with `has_more`. Send exact decimal strings and RFC 3339 timestamps with an offset. |
+| Pagination and types | `pos.page_index` starts at 0. `page_size` ranges from 1 to 1000 and defaults to 50. `order_by` lists fields and directions in priority order. Standard pages include `total_items` and `total_pages`. For tables and document collections, `handle.browse(args).await?` sets `no_total: true` and returns a `Page<Value>`. Follow `has_more` to decide when to stop, even when the last page is full. For exact totals in the same snapshot, use `handle.query(args)` for tables or `handle.call("list", args)` for collections, omitting `no_total`. Send exact decimal strings and RFC 3339 timestamps with an offset. |
 | `batch` and `transaction` | `resources::batch(&items)` returns individual results. `resources::atomic(&items)` commits everything or rolls it all back. One item might be `{"resource":"tables","action":"get","body":{"name":"inventory","key":{"sku":"A"}}}`. Atomic and interactive transactions combine CRUD, queries and counts for Tables and Documents. Schema changes, KV and Files are outside their scope. For an interactive transaction, call `resources::Transaction::begin().await?`, use `step(resource,action,body)` and finish with `commit` or `rollback`. |
 | `files` | Use `path` for `stat`, `delete` and `presign_read`. Add `if_version` for `delete_if_version`. Generate and retain a fresh UUID as `upload_id` before `create_upload`. Supply `path` and `upload_id` plus optional `size`, `content_type` and `if_version`. PUT the bytes to `url`, then call `complete_upload` with the same `upload_id`. Check `status` after a disconnect. Repeating confirmation within one hour of publication returns the original result. Cancel with `abort_upload`. Use `prefix` and `after` for `list`. |
 
@@ -1367,7 +1395,7 @@ For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 
 Use separate Spaces for mutually untrusted code. Use User data scope for private application accounts and Workspace data scope for teams. The host determines the Space independently of request parameters. The application must still authorize each user to access an order or download an invoice.
 
 ```rust
-// Pseudocode. See the working example above for v0.17.0 signatures.
+// Pseudocode. See the working example above for v0.18.0 signatures.
 use cell_sdk::{config, kv, tables, documents, files};
 
 let state = kv::standard();
@@ -1494,7 +1522,7 @@ Use Tables for structured data with uniqueness or relationship constraints. Reus
 
 #### Declare table names and constraints in Rust
 
-Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.17.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
+Several shops can share one order table. The `#[table]` macros and typed queries below are **pseudocode**. In v0.18.0, implement `resources::TableModel` with `NAME` and `schema()` to declare the logical table name and JSON schema. See the [working example](#resources-live) and `examples/checkout`.
 
 Each primary key, unique key or index accepts **1 to 16 fields** in declaration order. Encoded keys can occupy up to 1,500 bytes. Each table allows three indexes on Free and six on Pro or locally, including the primary key. Avoid adding an ordinary index whose fields duplicate another key or form its leading prefix. After a downgrade, existing indexes remain usable. Remove excess indexes before adding more.
 
@@ -1780,6 +1808,8 @@ let created = state.set_if_absent(
     "jobs/run-42/worker", &worker_id, ttl_seconds(300)
 ).await?;
 ```
+
+Independent counters can use separate keys. In the checkout example, `cell invoke -X POST /views --body-json '{"sku":"book"}'` increments only the book's counter. Omit `sku` to increment the shared counter. Keep a single atomic operation for a balance, a stock check or any other invariant that must hold across writers.
 
 If two requests each add one to a missing counter, the final count is two. The service performs the increment atomically. If two workers try to create the same marker, only one succeeds. A worker can create it again after it expires. This example chooses 300 seconds for the job.
 
@@ -2112,7 +2142,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.17.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.18.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 
@@ -2141,7 +2171,10 @@ cell resource tables get --input - <<'JSON'
 JSON
 cell invoke -X POST /orders/report --body-json '{"page_index":0}'
 cell invoke -X POST /orders/report --body-json '{"page_index":1,"no_total":true}'
+cell invoke -X POST /orders/report --body-json '{"page_index":0,"no_total":false}'
 ```
+
+Both `/inventory` and `/orders/report` return `has_more` by default. Pass `"no_total": false` to request `total_items` and `total_pages`. Avoid issuing a separate count on every page or starting the same count again while a request is pending.
 
 In the report, `orders` filters orders using a four-column index and joins customers. The `lines` query joins line items to customers through orders. Standard pagination returns three rows across two pages with a page size of two. Without totals, the second page has one row and `has_more` is false. The service enforces the unique order number and deducts stock. If the response is lost, use the original order number and request details to verify the outcome.
 

@@ -141,6 +141,8 @@ interface Config {
   applicationId: UUID
   bindingId?: UUID
   api?: string
+  /** Defaults to run. In a different region, supply its matching runtime origin. */
+  region?: string
   runtime?: string
 }
 interface IdSource { randomUUID?: () => UUID }

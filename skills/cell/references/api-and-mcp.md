@@ -16,6 +16,14 @@ List personal sessions with `GET /auth/sessions` and revoke one with `DELETE /au
 
 Use stable Space UUIDs for management. The hosting and collaboration routes that resolve a Space name accept its current name as an alias. Use the UUID for deletion, restoration, permanent cleanup and Realm bindings. Application sign-in under `/applications/{space}/auth/*` uses the current Space name. A renamed or reused name may identify a different deployment. The authenticated account and the resolved Space must match the grant. `GET /spaces/{space_id}/hosting` returns its hosting state.
 
+### Regional requests (preview)
+
+On an API that supports [regional Spaces](development.md#cloud-regions), `GET /regions` returns `items` with `id`, `name`, `run_domain` and `accepting_new`. A region can keep serving existing Spaces while creation is paused. Only use regions listed by that endpoint.
+
+Send one `X-Cell-Region` header with the selected ID on Space requests, uploads, invitations, resource transfers and related platform MCP calls. Omission selects `run` for existing clients. Explicitly selecting an invalid or unavailable region fails. Match the returned Space UUID, `region` and `run_domain` before using a target. Keep the same region on subsequent pages and receipt checks. A name in another region can refer to a different owner. Do not retry a failed write against it.
+
+For `/applications/{space}/auth/*`, keep the region through discovery, login, callback, session checks and revocation. Set it explicitly on the management API request. Send business calls to the Space's returned runtime origin. See [application identity](development.md#application-identity) for the preview SDK settings.
+
 ### Pending operations
 
 Use the original account or scoped token with `GET /identity-operations/{operation_id}` or `cell operation <UUID> --json` after an uncertain management write. Check `phase` before taking further action. An HTTP 202, `pending`, `accepted` or `OPERATION_PENDING` indicates that a receipt is outstanding. After logout, use another active personal session to check revocation. The logout response must confirm both `status=confirmed` and `revoked=true` for the CLI to report remote revocation.
@@ -43,7 +51,7 @@ Read `GET /spaces/{space_id}` for `lifecycle` (`active`, `recovery` or `cleaning
 
 The three Space operations return the updated Space. Recovery and early permanent deletion require a confirmed stop. Expiry enters cleaning even if the worker is delayed. After a restore, any new deletion uses a new ID. The same name may later designate a different Space.
 
-Check `GET /auth/owned` before closing an account. Resolve every entry in `spaces` and `realms`. Transfer or delete application Realms in Account preferences. Contact the platform administrator if `realms` contains `platform_realm_id`. Owned Realms yield 409 `OWNERSHIP_BLOCKED`.
+Check `GET /auth/owned` before closing an account. Resolve every entry in `spaces` and `realms`. Transfer or delete application Realms in **Account settings → Realms**. Contact the platform administrator if `realms` contains `platform_realm_id`. Owned Realms yield 409 `OWNERSHIP_BLOCKED`.
 
 Account closure requires verification in the last ten minutes. On `REAUTHENTICATION_REQUIRED`, verify again in the browser and authorize a fresh CLI login if using the CLI. A 409 `ACCOUNT_OWNS_SPACES` returns `data.spaces` with blocking Spaces, including those awaiting cleanup. A rejected request is never queued. After all owned Spaces are gone, the account stays active until a separate confirmed request. Membership in others’ Spaces does not block closure. The former account deletion and cancellation operations are retired.
 

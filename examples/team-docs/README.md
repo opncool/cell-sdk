@@ -8,7 +8,7 @@ tab stays scoped to that team, even if another tab opens a different team.
 ## Deploy
 
 From the toolkit root, replace `reader-demo` with your own test Space. Follow
-[application sign-in](../../docs/development.md#application-identity) to connect a
+[application sign-in](https://github.com/opncool/cell-sdk/blob/main/docs/development.md#application-identity) to connect a
 Realm and register a login application. Deploy the public route so signed-in
 app users can call it without a Cell access secret. The handler checks every
 request for a signed-in workspace member.
@@ -81,7 +81,7 @@ await shared.read()  // still returns the shared draft
 ## Data and quotas
 
 The [API](./_cell/openapi.json) uses Standard KV in
-[Workspace scope](../../docs/development.md#workspace-storage). The service
+[Workspace scope](https://github.com/opncool/cell-sdk/blob/main/docs/development.md#workspace-storage). The service
 selects the tenant from the verified request. Keys are identical across teams.
 
 | Key | Use |

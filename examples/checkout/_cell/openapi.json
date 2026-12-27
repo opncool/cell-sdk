@@ -50,7 +50,24 @@
     "/views": {
       "post": {
         "operationId": "checkout_views",
-        "summary": "Increment the shared counter",
+        "summary": "Increment the shared or per-product view counter",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sku": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Use a separate counter for this SKU. At most 128 UTF-8 bytes."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Operation result",
@@ -69,6 +86,22 @@
       "post": {
         "operationId": "checkout_inventory",
         "summary": "Initialize and query inventory",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "no_total": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Operation result",
@@ -163,7 +196,8 @@
                     "minimum": 0
                   },
                   "no_total": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "default": true
                   }
                 }
               }
