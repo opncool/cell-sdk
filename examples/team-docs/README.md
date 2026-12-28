@@ -7,17 +7,26 @@ tab stays scoped to that team, even if another tab opens a different team.
 
 ## Deploy
 
-From the toolkit root, replace `reader-demo` with your own test Space. Follow
-[application sign-in](https://github.com/opncool/cell-sdk/blob/main/docs/development.md#application-identity) to connect a
-Realm and register a login application. Deploy the public route so signed-in
-app users can call it without a Cell access secret. The handler checks every
-request for a signed-in workspace member.
+From the toolkit root, follow [application sign-in](https://github.com/opncool/cell-sdk/blob/main/docs/development.md#application-identity) to connect a Realm and register a login application.
+Use the [private walkthrough](https://github.com/opncool/cell-sdk/blob/main/docs/development.md#first-cloud) to verify the account and prepare `REGION`, `SPACE_ID` and a private `RECEIPTS` directory. Obtain approval to create and activate a public Cell. Each request still requires a signed-in Workspace member. Stop if the reservation fails.
 
 ```sh
-cell pack --manifest-dir examples/team-docs --output team-docs.tar.gz
-cell cell create --space reader-demo team-docs --auth public
-cell deploy --space reader-demo --cell team-docs team-docs.tar.gz
+(
+  set +x
+  set -euC
+  umask 077
+  cell pack --manifest-dir examples/team-docs --output "${RECEIPTS:?}/team-docs.tar.gz"
+  cell --region "${REGION:?}" cell create --space "${SPACE_ID:?}" team-docs --auth public \
+    --json > "$RECEIPTS/team-docs-create.json"
+  cell --region "$REGION" deploy --space "$SPACE_ID" --cell team-docs "$RECEIPTS/team-docs.tar.gz" \
+    --cell-id "$(jq -er '.cell.id' "$RECEIPTS/team-docs-create.json")" \
+    --expected-version "$(jq -er '.cell.config_version' "$RECEIPTS/team-docs-create.json")" \
+    --expected-auth-mode public --json > "$RECEIPTS/team-docs.json"
+  cell receipt "$RECEIPTS/team-docs.json"
+)
 ```
+
+Verify the release and sign-in behavior before sharing the service.
 
 ## Share a team document
 

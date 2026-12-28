@@ -25,6 +25,12 @@ where
 
     let fields = Fields::new();
     for (name, value) in resp.headers().entries() {
+        // The WASI envelope for a native file has no body. The host restores
+        // its exact length from the file handle, independent of guest headers.
+        #[cfg(feature = "json")]
+        if matches!(resp.body, Body::File(_)) && name.eq_ignore_ascii_case("content-length") {
+            continue;
+        }
         if !name.eq_ignore_ascii_case(STREAM_HEADER) {
             let _ = fields.append(name, value);
         }
@@ -32,6 +38,17 @@ where
 
     let status = resp.status();
     let (response, _tx_result) = match resp.body {
+        #[cfg(feature = "json")]
+        Body::File(reader) => {
+            reader
+                .forward_file()
+                .map_err(|_| ErrorCode::InternalError(None))?;
+            fields
+                .append(STREAM_HEADER, b"file")
+                .map_err(|_| ErrorCode::InternalError(None))?;
+            let (_trailers_tx, trailers_rx) = wit_future::new(|| Ok(None));
+            WasiResponse::new(fields, None, trailers_rx)
+        }
         Body::Forwarded { upstream } => {
             fields.append(STREAM_HEADER, b"1").map_err(|_| {
                 ErrorCode::InternalError(Some("failed to mark streaming response".to_owned()))

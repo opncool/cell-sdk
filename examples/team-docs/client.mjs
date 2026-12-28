@@ -2,7 +2,7 @@
 export function teamDocs(client, workspaceId, cell = "team-docs") {
   if (!workspaceId) throw new Error("Select a workspace")
   const call = (path, method, data) =>
-    client.request(cell, path, { method, data, workspace: workspaceId })
+    client.request(cell, path, { method, data, workspace: workspaceId }).then(response => response.body)
   return {
     plan: () => call("/plan", "GET"),
     read: () => call("/document", "GET"),

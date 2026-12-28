@@ -62,9 +62,9 @@ rustup target add wasm32-wasip2
 
 ## Deploy to Cell Cloud
 
-You can build and package without an account. Run `cell pack` from your project directory. Check the artifact path, digests and `mcp_unsupported` list.
+You can build and package without an account. For the greeting project run `cell pack --output my-cell.tar.gz --json > my-cell.pack.json` from its directory. Keep both files. Check the artifact path, digests and `mcp_unsupported` list in the JSON file.
 
-When ready to publish, follow [the private deployment walkthrough](docs/development.md#first-cloud). Approve login in a trusted browser. Check the target region, Space ID, role and active version before proceeding. Deployment activates the new release by default. A first deployment can issue an access secret once. Store the receipt privately. The [management guide](docs/development.md#management-api) covers [operation receipts](docs/development.md#operation-receipts), [pagination](docs/development.md#pagination) and [platform MCP](docs/development.md#platform-mcp).
+When ready to publish, follow [the private deployment walkthrough](docs/development.md#first-cloud). Approve login in a trusted browser. Check the target region, Space ID, role and active version before proceeding. A first deployment needs an unused name and activates a private release by default. [Updating a Cell](docs/development.md#deploy) requires the reviewed Cell ID, configuration version and access mode. Save the one-time credential privately. Use `cell receipt FILE --json` for a limited summary. If the first response is lost, check `cell operation --list-intents` before making another change. The [management guide](docs/development.md#management-api) covers [operation receipts](docs/development.md#operation-receipts), [pagination](docs/development.md#pagination) and [platform MCP](docs/development.md#platform-mcp).
 
 ## Work with a coding agent
 

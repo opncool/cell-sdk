@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { miniProgram, webHandler, webClient, workspaceClient, takeRegistrationInvite } from "./identity.mjs"
+import { miniProgram, webHandler, webClient, workspaceClient, takeRegistrationInvite, uploadFile } from "./identity.mjs"
 const binding = "998a9312-55b1-415f-9230-037c82315e37"
 const session = binding + "." + "a".repeat(43)
 const config = { space: "folio", origin: "https://reader.example", applicationId: binding,
@@ -272,7 +272,7 @@ test("workspace creation exposes stable IDs on a lost reply without retrying", a
     assert.equal(action, "workspace")
     sent.push(data)
     if (sent.length === 1) throw new Error("No reply")
-    return { workspace_id: data.workspace_id, version: 1, name: data.name, operation_id: data.operation_id, phase: "done" }
+    return teamResult(data)
   })
   const input = { name: "Team", description: "Winter release" }
   const error = await teams.create(input).catch(e => e)
@@ -295,12 +295,16 @@ test("workspace actions use explicit scopes, roles and version guards", async ()
     sent.push(body)
     const updated = { workspace_id: id, version: 5, operation_id: body.operation_id, phase: "done" }
     switch (body.action) {
-      case "change": return { ...updated, account_id: actor, role: body.role }
-      case "transfer": return { ...updated, transfer: { id: offer, account_id: actor } }
-      case "cancel_transfer": return { ...updated, transfer: null }
-      case "accept_transfer": return { ...updated, transfer: null, role: "owner" }
-      case "invite": return { ...updated, invite: { workspace_id: id, role: body.role, id: offer }, secret: "once" }
-      case "accept": return { workspace: { workspace_id: id, version: 5 }, joined: true, operation_id: body.operation_id, phase: "done" }
+      case "change": return { ...updated, account_id: actor, role: body.role, joined_at: stamp }
+      case "update": return teamResult(body)
+      case "transfer": return { ...teamResult(body), transfer: { ...windowDates, status: "pending", id: offer, account_id: actor } }
+      case "cancel_transfer":
+      case "accept_transfer": return { ...teamResult(body), offer_id: offer }
+      case "revoke": return { ...updated, invite_id: offer }
+      case "remove":
+      case "leave": return { ...updated, account_id: actor }
+      case "invite": return { ...updated, invite: { ...windowDates, created_by: binding, workspace_id: id, role: body.role, id: offer }, secret: "once" }
+      case "accept": return { workspace: { ...teamResult(updated), role: "editor" }, joined: true, operation_id: body.operation_id, phase: "done" }
       case "delete": return { ...updated, status: "deleted" }
       default: return updated
     }
@@ -386,7 +390,7 @@ test("Mini Program workspace calls reuse the app session and optional UUID sourc
     request({ url, success, header, data }) {
       if (url.endsWith("/workspace")) {
         assert.equal(header["X-Cell-Session"], session)
-        if (data.action === "create") return success({ statusCode: 200, data: { workspace_id: data.workspace_id, version: 1, operation_id: data.operation_id, phase: "done" } })
+        if (data.action === "create") return success({ statusCode: 200, data: teamResult(data) })
         return success({ statusCode: 409, data: {
           name: "OWNERSHIP_BLOCKED", data: { workspaces: blockers },
         } })
@@ -396,7 +400,7 @@ test("Mini Program workspace calls reuse the app session and optional UUID sourc
   })
   const [workspace_id, operation_id] = ids
   await client.login()
-  assert.deepEqual(await client.workspaces.create({ name: "Studio" }), { workspace_id, version: 1, operation_id, phase: "done" })
+  assert.deepEqual(await client.workspaces.create({ name: "Studio" }), teamResult({ workspace_id, operation_id }))
   await assert.rejects(client.auth("workspace", { action: "close", operation_id: crypto.randomUUID(), confirm: true }), {
     workspaces: blockers,
   })
@@ -416,7 +420,7 @@ test("Web workspace client uses the same-origin handler and retains safe ownersh
       assert.equal(op.expected_version, 1)
       return Response.json({
         workspace_id: op.workspace_id, version: 2, operation_id: op.operation_id, phase: "done",
-        invite: { id: binding, workspace_id: op.workspace_id, created_by: binding, role: op.role }, secret: "once",
+        invite: { ...windowDates, id: binding, workspace_id: op.workspace_id, created_by: binding, role: op.role }, secret: "once",
       })
     }
     return Response.json({ name: "OWNERSHIP_BLOCKED", data: {
@@ -437,7 +441,7 @@ test("Web workspace client uses the same-origin handler and retains safe ownersh
   assert.equal(invite.version, 2)
   assert.equal(invite.invite.workspace_id, binding)
   assert.equal(invite.secret, "once")
-  assert.deepEqual(await client.request("team-docs", "/document", { workspace: binding }), { text: "Shared" })
+  assert.deepEqual(await client.request("team-docs", "/document", { workspace: binding }), { status: 200, body: { text: "Shared" }, requestId: undefined })
   await assert.rejects(client.auth("workspace", { action: "close", operation_id: crypto.randomUUID(), confirm: true }), {
     code: "OWNERSHIP_BLOCKED", status: 409, requestId: "check",
     workspaces: blockers,
@@ -592,7 +596,7 @@ test("Mini Program writes need matching receipts and retain request correlation"
   }
   response = { statusCode: 202, data: { operation_id, status: "pending" } }
   await assert.rejects(client.workspaces.create(input), { code: "OPERATION_PENDING", ...ids })
-  response = { statusCode: 200, data: { workspace_id, version: 1, name: input.name, operation_id, phase: "done" } }
+  response = { statusCode: 200, data: teamResult(input) }
   assert.equal((await client.workspaces.create(input)).workspace_id, workspace_id)
   assert.equal(writes, 6)
   response = null
@@ -646,3 +650,495 @@ test("an invite or ownership transfer needs its action-specific receipt", async 
   await assert.rejects(teams.transfer(binding, crypto.randomUUID(), op), { code: "OUTCOME_UNKNOWN" })
   await assert.rejects(teams.accept("once", op), { code: "OUTCOME_UNKNOWN" })
 })
+
+const stamp = "2026-01-02T03:04:05Z"
+const windowDates = { created_at: stamp, expires_at: "2026-01-03T03:04:05Z" }
+function teamResult({ workspace_id, operation_id, name = "Studio", description = null, expected_version = 0 }) {
+  return {
+    workspace_id, operation_id, phase: "done", version: expected_version + 1,
+    name: name.trim(), description: description?.trim() || null, status: "active", role: "owner",
+    owner_account_id: binding, owner_joined_at: stamp, joined_at: stamp,
+    created_at: stamp, updated_at: stamp, transfer: null,
+  }
+}
+
+// Use real SDK adapters. Only the outer account provider and application are replaced.
+async function clients(reply) {
+  const handler = webHandler(config, async (_, options) => {
+    const { status, data } = reply(options.body && JSON.parse(options.body))
+    const init = { status, headers: { "x-request-id": "trace" } }
+    return status === 204 ? new Response(null, init) : Response.json(data, init)
+  })
+  const web = webClient("/api/auth", (path, options) => handler(new Request(config.origin + path, {
+    ...options, headers: { ...options.headers, origin: config.origin, cookie: "__Host-cell_app_folio_" + binding + "=" + session },
+  })))
+  const mini = miniProgram(config, {
+    login: ({ success }) => success({ code: "synthetic" }),
+    request({ url, success, data }) {
+      if (url.endsWith("/start") || url.endsWith("/complete"))
+        return success({ statusCode: 200, data: { binding_id: binding, session_token: session } })
+      const result = reply(typeof data === "string" ? JSON.parse(data) : data)
+      success({ statusCode: result.status, data: url.endsWith("/workspace") ? result.data : JSON.stringify(result.data),
+        header: { "X-Request-ID": "trace" } })
+    },
+  })
+  await mini.login()
+  return [web, mini]
+}
+
+test("all transports verify the complete Workspace result and the requested change", async () => {
+  const input = { workspace_id: crypto.randomUUID(), operation_id: crypto.randomUUID(), name: " Studio ", description: "A" }
+  let data = teamResult(input)
+  const adapters = (await clients(() => ({ status: 200, data }))).map(c => c.workspaces)
+  adapters.push(workspaceClient(async () => data))
+  for (const api of adapters) {
+    data = teamResult(input)
+    assert.equal((await api.create(input)).role, "owner")
+    const ids = { operationId: input.operation_id, workspaceId: input.workspace_id, code: "OUTCOME_UNKNOWN" }
+    for (const bad of [
+      { role: "viewer" }, { owner_account_id: null }, { name: "Unrelated" },
+      { description: "other" }, { status: "deleted" }, { joined_at: undefined },
+      { transfer: {} }, { owner_joined_at: "broken" }, { created_at: "0" },
+      { updated_at: "2025-12-31T00:00:00Z" },
+    ]) {
+      data = { ...teamResult(input), ...bad }
+      await assert.rejects(api.create(input), ids)
+    }
+    data = { ...teamResult(input), version: 2 }
+    await assert.rejects(api.update(input.workspace_id, { ...input, expected_version: 1, name: "Other" }), ids)
+    await assert.rejects(api.remove(input.workspace_id, binding, { expected_version: 1, operation_id: input.operation_id }), ids)
+    await assert.rejects(api.revokeInvite(input.workspace_id, binding, { expected_version: 1, operation_id: input.operation_id }), ids)
+  }
+})
+
+test("Web and Mini Program preserve JSON inputs, HTTP results, denial and asynchronous acceptance", async () => {
+  let status = 201
+  const adapters = await clients(data => ({ status, data }))
+  for (const client of adapters) {
+    const call = data => client.request("books", "/test", { method: "POST", data })
+    status = 201
+    for (const body of [null, true, false, 0, "text", [1, 2], { ok: true },
+      { phase: "pending" }, { phase: "rejected", status: "pending" }]) {
+      assert.deepEqual(await call(body), { status, body, requestId: "trace" })
+    }
+    status = 204
+    assert.deepEqual(await call({}), { status, body: null, requestId: "trace" })
+    status = 202
+    await assert.rejects(call({ ok: true }), { status, code: "OPERATION_PENDING", requestId: "trace" })
+    status = 409
+    await assert.rejects(call({ name: "CONFLICT" }), { status, code: "CONFLICT", requestId: "trace" })
+    await assert.rejects(client.request("books", "/test", { data: false }), TypeError)
+    await assert.rejects(call(Number.NaN), TypeError)
+    await assert.rejects(call(Infinity), TypeError)
+  }
+})
+
+test("business writes distinguish acceptance, a missing result and a returned JSON null", async () => {
+  const operation_id = crypto.randomUUID()
+  const attempts = []
+  const web = webClient("/auth", async (_, options) => {
+    attempts.push(JSON.parse(options.body).data)
+    return new Response(null, { status: attempts.length === 1 ? 202 : 200, headers: { "x-request-id": "trace" } })
+  })
+  const options = { method: "POST", data: { operation_id } }
+  await assert.rejects(web.request("books", "/start", options),
+    { status: 202, code: "OPERATION_PENDING", requestId: "trace", operationId: operation_id })
+  await assert.rejects(web.request("books", "/start", options),
+    { status: 502, code: "OUTCOME_UNKNOWN", requestId: "trace", operationId: operation_id })
+  assert.equal(attempts.length, 2)
+  let status = 200
+  const app = miniProgram(config, {
+    login: ({ success }) => success({ code: "synthetic" }),
+    request({ url, success }) {
+      if (url.endsWith("/start") || url.endsWith("/complete"))
+        return success({ statusCode: 200, data: { binding_id: binding, session_token: session } })
+      success({ statusCode: status, header: { "x-request-id": "trace" } })
+    },
+  })
+  await app.login()
+  await assert.rejects(app.request("books", "/write", options),
+    { status: 502, code: "OUTCOME_UNKNOWN", requestId: "trace", operationId: operation_id })
+  status = 202
+  await assert.rejects(app.request("books", "/write", options),
+    { status: 202, code: "OPERATION_PENDING", requestId: "trace", operationId: operation_id })
+  status = 204
+  assert.deepEqual(await app.request("books", "/write", options), { status, body: null, requestId: "trace" })
+})
+
+const storage = "https://objects.example"
+const uploadUrl = storage + "/files/private/stage?part=1&sig=synthetic%2Fproof"
+const fileBytes = () => Uint8Array.of(0, 128, 255, 32).buffer
+const fileInfo = {
+  path: "file.bin", size: 4, version: crypto.randomUUID(), content_type: "application/octet-stream", upload_id: binding,
+  created_at: 1770000000, updated_at: 1770000001,
+}
+const snapshot = {
+  "Content-Type": fileInfo.content_type, "X-Request-Id": "get-1", "Content-Length": String(fileInfo.size),
+  "X-File-Version": fileInfo.version, ETag: '"' + fileInfo.version + '"',
+}
+const ticket = () => ({ upload_id: binding, url: uploadUrl, expires_at: Math.floor(Date.now() / 1000) + 60 })
+const sampleFile = (kind, patch) => ({
+  path: "file.bin", file: kind === "Web" ? new Blob([fileBytes()]) : fileBytes(),
+  upload_id: binding, workspace: binding, ...patch,
+})
+
+// Pass through the real handler on the Web. The simulated storage service
+// never sees the application login, even on a failing or interrupted PUT.
+async function appFiles(kind, handle, uploadOrigins = [storage]) {
+  if (kind === "Web") {
+    const handler = webHandler(config, async (url, init) => {
+      const { method, headers, body } = init
+      assert.equal(headers["x-cell-session"], session)
+      assert.equal(init.redirect, "error")
+      const result = handle({ url, method, data: body && JSON.parse(body), headers })
+      const { status = 200, data, header } = result
+      if (data instanceof ArrayBuffer) return new Response(data, { status, headers: header })
+      return Response.json(data, { status, headers: header })
+    })
+    return webClient("/api/auth", async (url, init) => {
+      if (url !== "/api/auth") {
+        const status = handle({ url, method: init.method, data: init.body, headers: init.headers, init }).status
+        return new Response(null, { status })
+      }
+      assert.equal(init.credentials, "same-origin")
+      const result = await handler(new Request(config.origin + url, {
+        ...init, headers: { ...init.headers, origin: config.origin, cookie: "__Host-cell_app_folio_" + binding + "=" + session },
+      }))
+      assert.equal(result.headers.has("set-cookie"), false)
+      assert.equal(result.headers.has("x-cell-session"), false)
+      if (JSON.parse(init.body).action === "download" && result.ok && result.status !== 202) {
+        assert.equal(result.headers.get("content-disposition"), "attachment")
+        assert.equal(result.headers.get("x-content-type-options"), "nosniff")
+        assert.equal(result.headers.get("cache-control"), "no-store")
+      }
+      return result
+    }, { uploadOrigins })
+  }
+  const client = miniProgram({ ...config, uploadOrigins }, {
+    login: ({ success }) => success({ code: "synthetic" }),
+    request(init) {
+      const { url, method, data, header: headers, success } = init
+      if (url.endsWith("/start") || url.endsWith("/complete"))
+        return success({ statusCode: 200, data: { binding_id: binding, session_token: session } })
+      if (method !== "PUT") assert.equal(headers["X-Cell-Session"], session)
+      const result = handle({ url, method, data: typeof data === "string" ? JSON.parse(data) : data, headers, init })
+      const body = init.responseType === "arraybuffer" && !(result.data instanceof ArrayBuffer)
+        ? new TextEncoder().encode(JSON.stringify(result.data)).buffer : result.data
+      success({ statusCode: result.status ?? 200,
+        data: init.dataType === "text" && init.responseType !== "arraybuffer" ? JSON.stringify(body) : body,
+        header: result.header })
+    },
+  })
+  await client.login()
+  return client
+}
+
+for (const kind of ["Web", "Mini Program"]) {
+  test(kind + " rejects a body naming another operation even with a matching success header", async () => {
+    const header = { "x-operation-id": binding, "x-operation-phase": "done", "x-request-id": "mismatch-1" }
+    let data = { operation_id: crypto.randomUUID(), phase: "done" }
+    const api = await appFiles(kind, () => ({ data, header }))
+    const request = () => api.request("books", "/edit", { method: "POST", data: { operation_id: binding } })
+    const mismatch = { operationId: binding, code: "OUTCOME_UNKNOWN", requestId: "mismatch-1" }
+    await assert.rejects(request(), mismatch)
+    data = { operation_id: binding, phase: "unknown" }
+    await assert.rejects(request(), mismatch)
+    data = { operation_id: binding, phase: "pending" }
+    await assert.rejects(request(), { ...mismatch, code: "OPERATION_PENDING" })
+    data = { operation_id: binding, phase: "done" }
+    assert.deepEqual((await request()).body, data)
+  })
+
+  test(kind + " encodes structured queries and refuses path and JSON coercion before sending", async () => {
+    const sent = []
+    const api = await appFiles(kind, input => {
+      sent.push(input)
+      return { data: true }
+    })
+    const query = { "name&label": "a/b &雪%?#", done: false, limit: 0 }
+    await api.request("checkout", "/files/a.tar.gz", { workspace: binding, query })
+    assert.equal(sent[0].url, "https://folio.run.cell.cool/checkout/files/a.tar.gz?name%26label=a%2Fb%20%26%E9%9B%AA%25%3F%23&done=false&limit=0")
+    for (const path of ["/../escape", "/%2e%2e", "/name?x", "/a#b", "//bad.test", "/file//name", "/bad\\name", "/./x"])
+      await assert.rejects(api.request("checkout", path), TypeError)
+    for (const query of [{ x: [1] }, { x: null }, { x: {} }, { n: NaN }, { n: Infinity }, "?x=1", null])
+      await assert.rejects(api.request("checkout", "/list", { query }), TypeError)
+    for (const data of [new Blob(["x"]), fileBytes(), new Uint8Array(3), new Date(), new Map(), new Set(),
+      { file: new Blob() }, [fileBytes()], { value: undefined }, { value: () => true }, { toJSON: () => undefined }, 1n, Symbol("x")])
+      await assert.rejects(api.request("checkout", "/files", { method: "POST", data }), TypeError)
+    await assert.rejects(api.request("checkout", "/files", { workspace: "" }), TypeError)
+    for (const options of [{ data: "x" }, { method: "POST" }, { url: uploadUrl }, { headers: { Cookie: "x" } }])
+      await assert.rejects(api.download("checkout", "/files/demo.png", options), TypeError)
+    assert.equal(sent.length, 1)
+  })
+
+  test(kind + " keeps safe error data, request ID, recovery ID and Retry-After across JSON and binary reads", async () => {
+    let status = 412
+    const safe = { current_version: "v3", retry_after_secs: 15, field: "/if_version", operation_id: binding }
+    const api = await appFiles(kind, () => ({
+      status, header: { "X-Request-ID": "read-1", "ReTrY-AfTeR": "15", "X-Operation-Id": binding },
+      data: { name: "VERSION_CONFLICT", message: uploadUrl, data: { ...safe, url: uploadUrl, secret: session } },
+    }))
+    for (const call of [() => api.request("checkout", "/files"), () => api.download("checkout", "/files/a.bin")]) {
+      const error = await call().catch(error => error)
+      assert.equal(error.status, 412)
+      assert.equal(error.code, "VERSION_CONFLICT")
+      assert.equal(error.retryAfter, "15")
+      assert.equal(error.requestId, "read-1")
+      assert.equal(error.operationId, binding)
+      assert.deepEqual(error.data, safe)
+      assert.doesNotMatch(JSON.stringify(error) + error.message, /synthetic|secret|objects\.example/)
+    }
+    status = 202
+    await assert.rejects(api.request("checkout", "/files", { method: "POST", data: {} }), {
+      status: 202, code: "OPERATION_PENDING", requestId: "read-1", retryAfter: "15", operationId: binding,
+    })
+  })
+
+  test(kind + " never calls a disconnected read an unknown write or retries a lost mutation", async () => {
+    const attempts = []
+    const api = await appFiles(kind, input => {
+      attempts.push(input.method)
+      throw Error("Unreachable")
+    })
+    await assert.rejects(api.request("checkout", "/files"), { code: "NETWORK_ERROR" })
+    await assert.rejects(api.download("checkout", "/files/file.bin"), { code: "NETWORK_ERROR" })
+    await assert.rejects(api.request("checkout", "/files", { method: "POST", data: { operation_id: binding } }),
+      { code: "OUTCOME_UNKNOWN", operationId: binding })
+    assert.deepEqual(attempts, ["GET", "GET", "POST"])
+  })
+
+  test(kind + " publishes bytes once, checks the receipt and downloads the reviewed version", async () => {
+    const sent = []
+    const api = await appFiles(kind, input => {
+      sent.push(input)
+      if (input.method === "GET") return {
+        data: fileBytes(), header: { ...snapshot, "Set-Cookie": "ignored" },
+      }
+      if (input.method === "PUT") return { status: 204 }
+      if (input.data.action === "create_upload") return { data: ticket() }
+      return { data: fileInfo, header: { "X-Request-ID": "publish-1" } }
+    })
+    const options = sampleFile(kind)
+    const result = await api.upload("checkout", "/files", options)
+    assert.deepEqual(result, { body: fileInfo, status: 200, requestId: "publish-1" })
+    const file = await api.download("checkout", "/files/file.bin", { workspace: binding, query: { if_version: result.body.version } })
+    assert.equal(file.status, 200)
+    assert.equal(file.contentType, fileInfo.content_type)
+    assert.equal(file.size, fileInfo.size)
+    assert.equal(file.version, fileInfo.version)
+    assert.equal(file.etag, snapshot.ETag)
+    assert.equal(file.requestId, "get-1")
+    assert.deepEqual(kind === "Web" ? await file.body.arrayBuffer() : file.body, fileBytes())
+    const [create, put, complete, get] = sent
+    assert.deepEqual(sent.map(input => input.method), ["POST", "PUT", "POST", "GET"])
+    assert.deepEqual(create.data, {
+      action: "create_upload", upload_id: binding, path: "file.bin", size: 4, content_type: fileInfo.content_type, if_absent: true,
+    })
+    assert.deepEqual(complete.data, { action: "complete_upload", upload_id: binding })
+    for (const call of [create, complete, get])
+      assert.equal(call.headers["X-Cell-Workspace"] ?? call.headers["x-cell-workspace"], binding)
+    assert.equal(put.url, uploadUrl)
+    assert.equal(put.data, options.file)
+    assert.deepEqual(put.headers, { "content-type": fileInfo.content_type })
+    if (kind === "Web") {
+      assert.equal(put.init.credentials, "omit")
+      assert.equal(put.init.redirect, "error")
+      assert.equal(put.init.referrerPolicy, "no-referrer")
+    } else {
+      assert.equal(get.init.responseType, "arraybuffer")
+      assert.equal(get.init.dataType, "text")
+    }
+    assert.ok(get.url.endsWith("/files/file.bin?if_version=" + fileInfo.version))
+  })
+
+  test(kind + " validates the full snapshot and permits generic, unversioned downloads", async () => {
+    let reply
+    const client = await appFiles(kind, () => reply)
+    const get = (query = { if_version: fileInfo.version }) =>
+      client.download("checkout", "/files/file.bin", { query })
+    for (const [status, patch] of [
+      [206, {}], [200, { "Content-Range": "bytes 0-3/8" }],
+      [200, { "Content-Length": "3" }], [200, { "Content-Length": "5" }],
+      [200, { "Content-Length": "+4" }], [200, { "Content-Length": "4, 4" }],
+      [200, { "Content-Encoding": "gzip" }], [200, { ETag: 'W/' + snapshot.ETag }],
+      [200, { "X-File-Version": binding }], [200, { "X-File-Version": binding, ETag: '"' + binding + '"' }],
+    ]) {
+      reply = { status, data: fileBytes(), header: { ...snapshot, ...patch } }
+      await assert.rejects(get(), { code: "INVALID_API_RESPONSE", requestId: "get-1" })
+    }
+    for (const name of ["ETag", "X-File-Version", "Content-Type", "Content-Length"]) {
+      reply = { data: fileBytes(), header: { ...snapshot } }
+      delete reply.header[name]
+      await assert.rejects(get(), { code: "INVALID_API_RESPONSE", requestId: "get-1" })
+    }
+    reply = { data: new ArrayBuffer(0), header: { ...snapshot, "Content-Length": "0" } }
+    assert.equal((await get({})).size, 0)
+    reply = { data: fileBytes(), header: { "Content-Type": "application/pdf" } }
+    assert.equal((await get({})).contentType, "application/pdf")
+    await assert.rejects(get(), { code: "INVALID_API_RESPONSE" })
+  })
+
+  test(kind + " checks signed destinations, never replays an uncertain upload and returns the original upload ID", async () => {
+    let next = ticket()
+    let result = fileInfo
+    const calls = []
+    let dropped = false
+    const api = await appFiles(kind, input => {
+      calls.push(input.method)
+      if (input.method === "PUT") {
+        if (dropped) throw Error(uploadUrl)
+        return { status: 200 }
+      }
+      return { data: input.data.action === "create_upload" ? next : result, header: { "x-request-id": "sample-id" } }
+    })
+    const upload = patch => api.upload("checkout", "/files", sampleFile(kind, patch))
+    for (const patch of [{ if_version: "v1", if_absent: true }, { if_absent: false }, { if_version: "" },
+      { path: "/file" }, { path: "a/../b" }, { path: "a\\b" }, { file: "data" }])
+      await assert.rejects(upload(patch), TypeError)
+    assert.deepEqual(calls, [])
+    for (const url of ["../bad", "javascript:alert(1)", "http://objects.example/x", "http://localhost:8080/transfer/s",
+      "https://user@objects.example/x", "https://other.example/transfer", storage + "/a/../b",
+      storage + "/a/%2e%2e/b", storage + "/a/%2f/b", storage + "/x#fragment", storage + "/x\\y"]) {
+      next = { ...ticket(), url }
+      await assert.rejects(upload(), { code: "INVALID_UPLOAD_TARGET", uploadId: binding, requestId: "sample-id" })
+    }
+    next = { ...ticket(), expires_at: 1 }
+    await assert.rejects(upload(), { code: "INVALID_UPLOAD_TARGET", uploadId: binding })
+    next = { ...ticket(), upload_id: crypto.randomUUID() }
+    await assert.rejects(upload(), { code: "OUTCOME_UNKNOWN", uploadId: binding })
+    next = { state: "published", path: fileInfo.path, upload_id: binding, result: fileInfo }
+    assert.deepEqual((await upload()).body, fileInfo)
+    assert.ok(calls.every(method => method === "POST"))
+    next = ticket()
+    const previous = crypto.randomUUID()
+    for (const patch of [{ size: 3 }, { path: "other" }, { version: "" }, { upload_id: crypto.randomUUID() },
+      { content_type: "image/png" }, { version: previous }, { created_at: undefined }, { url: uploadUrl }]) {
+      result = { ...fileInfo, ...patch }
+      await assert.rejects(upload({ if_version: previous }), { code: "OUTCOME_UNKNOWN", uploadId: binding, requestId: "sample-id" })
+    }
+    calls.length = 0
+    dropped = true
+    const error = await upload().catch(error => error)
+    assert.equal(error.code, "OUTCOME_UNKNOWN")
+    assert.equal(error.uploadId, binding)
+    assert.doesNotMatch(JSON.stringify(error) + error.message, /synthetic|objects\.example/)
+    assert.deepEqual(calls, ["POST", "PUT"])
+  })
+}
+
+test("Web checks the last hop, cancels rejected streams and never returns a broken body", async () => {
+  const query = { if_version: fileInfo.version }
+  let cancelled = 0
+  let response = new Response(new ReadableStream({ cancel() { cancelled++ } }), {
+    headers: { ...snapshot, ETag: '"different"' },
+  })
+  const client = webClient("/auth", async () => response)
+  const read = () => client.download("checkout", "/files/file.bin", { query })
+  await assert.rejects(read(), { code: "INVALID_API_RESPONSE", requestId: "get-1" })
+  assert.equal(cancelled, 1)
+  response = new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array([1])); controller.error(Error("interrupted")) },
+  }), { headers: snapshot })
+  await assert.rejects(read(), { code: "INVALID_API_RESPONSE", requestId: "get-1" })
+})
+
+test("a forged browser download cannot select an origin, send a body or switch the verb", async () => {
+  let calls = 0
+  const handler = webHandler(config, async () => { calls++; return new Response("blocked") })
+  for (const patch of [{ path: "//evil.example/x" }, { path: "/../x" }, { method: "POST" },
+    { query: { value: { nested: false } } }, { workspace: "bad" }, { data: false }]) {
+    const response = await handler(new Request(config.origin, {
+      method: "POST", headers: { origin: config.origin, "x-cell-intent": "app", cookie: "__Host-cell_app_folio_" + binding + "=" + session },
+      body: JSON.stringify({ action: "download", method: "GET", cell: "checkout", path: "/files/a", ...patch }),
+    }))
+    assert.equal(response.status, 400)
+  }
+  assert.equal(calls, 0)
+})
+
+test("Mini Program uploads need an independently configured exact origin", async () => {
+  const client = miniProgram(config, {})
+  await assert.rejects(client.upload("checkout", "/files", sampleFile("Mini Program")), /uploadOrigins/)
+  for (const uploadOrigins of [[], ["*"], ["https://*.example"], [storage + "/files"]])
+    assert.throws(() => miniProgram({ ...config, uploadOrigins }, {}))
+})
+
+test("a broken JSON document means a failed read or an unconfirmed write on both clients", async () => {
+  const headers = { "x-request-id": "broken", "retry-after": "2" }
+  const web = webClient("/auth", async () => new Response("{", { headers }))
+  const mini = miniProgram(config, {
+    login: ({ success }) => success({ code: "synthetic" }),
+    request({ url, success, dataType }) {
+      if (url.endsWith("/start") || url.endsWith("/complete"))
+        return success({ statusCode: 200, data: { binding_id: binding, session_token: session } })
+      assert.equal(dataType, "text")
+      success({ statusCode: 200, data: "{", header: headers })
+    },
+  })
+  await mini.login()
+  for (const client of [web, mini]) {
+    const expected = { requestId: "broken", retryAfter: "2", status: 502 }
+    await assert.rejects(client.request("books", "/book.json"), { ...expected, code: "INVALID_API_RESPONSE" })
+    await assert.rejects(client.request("books", "/book.json", { method: "POST", data: { operation_id: binding } }),
+      { ...expected, code: "OUTCOME_UNKNOWN", operationId: binding })
+  }
+})
+
+test("upload URLs from a local development service are restricted to a local browser", async t => {
+  const original = globalThis.location
+  t.after(() => { if (original === undefined) delete globalThis.location; else globalThis.location = original })
+  let transferred = 0
+  let url = "http://127.0.0.1:18081/transfer/synthetic"
+  const command = async input => ({
+    status: 200, body: input.action === "create_upload" ? { ...ticket(), url } : fileInfo,
+  })
+  const put = async (destination, options) => {
+    transferred++
+    assert.equal(destination, url)
+    assert.equal(options.credentials, "omit")
+    return new Response(null, { status: 204 })
+  }
+  globalThis.location = { origin: "https://portal.example" }
+  await assert.rejects(uploadFile(command, sampleFile("Web"), put), { code: "INVALID_UPLOAD_TARGET" })
+  globalThis.location = { origin: "http://localhost:10151" }
+  assert.equal((await uploadFile(command, sampleFile("Web"), put)).body.version, fileInfo.version)
+  url = "http://storage.example/transfer/synthetic"
+  await assert.rejects(uploadFile(command, sampleFile("Web"), put), { code: "INVALID_UPLOAD_TARGET" })
+  assert.equal(transferred, 1)
+})
+
+for (const kind of ["Web", "Mini Program"]) {
+  test(kind + " preserves the caller's operation on a conflicting response and the original upload on pending publication", async () => {
+    const operationId = crypto.randomUUID()
+    const calls = []
+    const api = await appFiles(kind, ({ method, data }) => {
+      if (method === "PUT") {
+        calls.push(method)
+        return { status: 204 }
+      }
+      calls.push(data.action)
+      const header = { "x-request-id": "pending-1", "retry-after": "3", "x-operation-id": operationId }
+      switch (data.action) {
+        case "edit": return { header, data: { ok: true, operation_id: operationId } }
+        case "create_upload": return { data: ticket() }
+        case "complete_upload": return { status: 202, header, data: { operation_id: operationId } }
+        case "status": return { data: { upload_id: data.upload_id, state: "published", result: fileInfo } }
+        default: throw Error("Unexpected operation")
+      }
+    })
+    await assert.rejects(api.request("checkout", "/files", { method: "POST", data: { action: "edit", operation_id: binding } }),
+      { code: "OUTCOME_UNKNOWN", operationId: binding })
+    const error = await api.upload("checkout", "/files", sampleFile(kind)).catch(error => error)
+    assert.equal(error.code, "OPERATION_PENDING")
+    assert.equal(error.status, 202)
+    assert.equal(error.uploadId, binding)
+    assert.equal(error.operationId, operationId)
+    assert.equal(error.requestId, "pending-1")
+    assert.equal(error.retryAfter, "3")
+    const state = await api.request("checkout", "/files", {
+      method: "POST", workspace: binding, data: { action: "status", upload_id: error.uploadId },
+    })
+    assert.equal(state.body.result.version, fileInfo.version)
+    assert.deepEqual(calls, ["edit", "create_upload", "PUT", "complete_upload", "status"])
+  })
+}

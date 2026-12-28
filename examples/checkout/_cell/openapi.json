@@ -9,6 +9,12 @@
   },
   "components": {
     "securitySchemes": {
+      "ApplicationSession": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Cell-Session",
+        "description": "A verified application session selects the account that owns these files."
+      },
       "CellAccessSecret": {
         "type": "apiKey",
         "in": "header",
@@ -306,13 +312,90 @@
       },
       "File": {
         "type": "object",
-        "required": ["path", "size", "version", "content_type"],
+        "required": ["path", "size", "version", "content_type", "created_at", "updated_at"],
         "properties": {
           "path": {"type": "string", "minLength": 1},
           "size": {"type": "integer", "minimum": 0},
           "version": {"type": "string", "minLength": 1},
-          "content_type": {"type": "string"}
+          "content_type": {"type": "string", "minLength": 1},
+          "created_at": {"type": "integer", "minimum": 0},
+          "updated_at": {"type": "integer", "minimum": 0}
         }
+      },
+      "Filename": {
+        "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
+        "description": "A single name in the signed-in user's checkout files."
+      },
+      "UploadId": {
+        "type": "string", "format": "uuid",
+        "not": {"const": "00000000-0000-0000-0000-000000000000"}
+      },
+      "UploadAction": {
+        "oneOf": [
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["action", "upload_id", "path", "size", "content_type"],
+            "properties": {
+              "action": {"const": "create_upload"},
+              "upload_id": {"$ref": "#/components/schemas/UploadId"},
+              "path": {"$ref": "#/components/schemas/Filename"},
+              "size": {"type": "integer", "minimum": 0, "maximum": 16777216},
+              "content_type": {"type": "string", "maxLength": 255, "pattern": "^[!-~](?:[ -~]*[!-~])?$"},
+              "if_absent": {"type": "boolean"},
+              "if_version": {"type": "string", "minLength": 1}
+            },
+            "not": {"required": ["if_absent", "if_version"]}
+          },
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["action", "upload_id"],
+            "properties": {
+              "action": {"enum": ["complete_upload", "status", "abort_upload"]},
+              "upload_id": {"$ref": "#/components/schemas/UploadId"}
+            }
+          }
+        ]
+      },
+      "UploadReceipt": {
+        "allOf": [
+          {"$ref": "#/components/schemas/File"},
+          {
+            "type": "object", "required": ["upload_id"],
+            "properties": {
+              "upload_id": {"$ref": "#/components/schemas/UploadId"},
+              "path": {"$ref": "#/components/schemas/Filename"}
+            }
+          }
+        ],
+        "unevaluatedProperties": false
+      },
+      "UploadResult": {
+        "oneOf": [
+          {
+            "type": "object", "additionalProperties": false,
+            "description": "PUT the raw bytes to the private URL without forwarding Cell credentials. Keep it out of logs.",
+            "required": ["upload_id", "url", "expires_at"],
+            "properties": {
+              "upload_id": {"$ref": "#/components/schemas/UploadId"},
+              "url": {"type": "string", "format": "uri"},
+              "expires_at": {"type": "integer", "minimum": 0}
+            }
+          },
+          {"$ref": "#/components/schemas/UploadReceipt"},
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["upload_id", "state", "path"],
+            "properties": {
+              "upload_id": {"$ref": "#/components/schemas/UploadId"},
+              "path": {"$ref": "#/components/schemas/Filename"},
+              "state": {"enum": ["uploading", "published", "expired", "aborted"]},
+              "result": {"$ref": "#/components/schemas/UploadReceipt"}
+            },
+            "if": {"properties": {"state": {"const": "published"}}},
+            "then": {"required": ["result"]},
+            "else": {"not": {"required": ["result"]}}
+          }
+        ]
       },
       "TaskPlan": {
         "oneOf": [
@@ -950,6 +1033,104 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/files": {
+      "post": {
+        "operationId": "checkout_upload",
+        "x-cell-mcp": false,
+        "summary": "Manage an upload for the signed-in user",
+        "description": "Use create_upload, PUT the bytes, then complete_upload with the same UUID. Check status after an ambiguous outcome. An already published upload returns its original result.",
+        "security": [{"CellAccessSecret": [], "ApplicationSession": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UploadAction"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "A private upload ticket, a published file receipt or the state of this upload.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UploadResult"}}}
+          },
+          "400": {
+            "description": "Invalid upload input.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Supply the Cell access secret and an application session.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "409": {
+            "description": "The upload changed, expired or has no complete payload.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "412": {
+            "description": "The current file failed the requested precondition.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "413": {
+            "description": "The bytes exceed the effective file or request limit. Check data.max_file_bytes when present.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "429": {
+            "description": "Check the quota or rate limit and the original upload. Do not resend bytes automatically.",
+            "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 0}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "503": {
+            "description": "Allowance or storage temporarily unavailable. Check status with the original upload ID.",
+            "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 0}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "default": {
+            "description": "Check the request ID and the original upload state.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          }
+        }
+      }
+    },
+    "/files/{name}": {
+      "get": {
+        "operationId": "checkout_download",
+        "x-cell-mcp": false,
+        "summary": "Stream one file snapshot for the signed-in user",
+        "security": [{"CellAccessSecret": [], "ApplicationSession": []}],
+        "parameters": [
+          {"name": "name", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Filename"}},
+          {"name": "if_version", "in": "query", "schema": {"type": "string", "minLength": 1}}
+        ],
+        "responses": {
+          "200": {
+            "description": "The file bytes with their stored content type. Only JPEG, PNG, WebP and GIF images display inline.",
+            "headers": {
+              "Content-Length": {"schema": {"type": "integer", "minimum": 0}},
+              "ETag": {"schema": {"type": "string"}},
+              "X-File-Version": {"schema": {"type": "string"}},
+              "Content-Disposition": {"schema": {"type": "string"}},
+              "X-Content-Type-Options": {"schema": {"const": "nosniff"}}
+            },
+            "content": {"application/octet-stream": {}, "*/*": {}}
+          },
+          "400": {
+            "description": "Invalid file name or version query.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {
+            "description": "Supply the Cell access secret and an application session.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
+          },
+          "404": {
+            "description": "This account has no file with this name.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "412": {
+            "description": "The file has a different version.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "default": {
+            "description": "Check the request ID and retry only after checking file state.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GatewayError"}}}
           }
         }
       }

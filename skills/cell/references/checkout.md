@@ -105,7 +105,7 @@ In WIT package `cell:platform@1.0.0`, the `application` world imports `resources
 | `documents` | `insert` takes `value`. `put` takes `id` and a complete `value`. For `update`, send `id`, `if_version` and `patch`. Put `set` and `remove` alongside `patch`, as in `{"name":"orders","id":"<ID>","if_version":"<VERSION>","patch":{"qty":3},"set":[{"path":["meta","tag"],"value":null}],"remove":[["draft"]]}`. A `set` inside `patch` is a normal property. Use `list` to page by ID and `count` for the total. Neither accepts filters. |
 | [Pagination and types](api-and-mcp.md#pagination) | Use `pos` for table queries and document listings. `handle.browse(args).await?` selects `no_total: true`. For exact totals use `query` on a table or `call("list", args)` on a document collection. Use decimal strings for exact decimal fields and RFC 3339 timestamps for time fields. |
 | `batch` and `transaction` | `resources::batch(&items)` returns individual results. `resources::atomic(&items)` commits everything or rolls it all back. One item might be `{"resource":"tables","action":"get","body":{"name":"inventory","key":{"sku":"A"}}}`. Atomic and interactive transactions combine CRUD, queries and counts for Tables and Documents. Schema changes, KV and Files are outside their scope. For an interactive transaction, call `resources::Transaction::begin().await?`, use `step(resource,action,body)` and finish with `commit` or `rollback`. |
-| `files` | Use `path` for `stat`, `delete` and `presign_read`. Add `if_version` for `delete_if_version`. Generate and retain a fresh UUID as `upload_id` before `create_upload`. Supply `path` and `upload_id` plus optional `size`, `content_type` and `if_version`. PUT the bytes to `url`, then call `complete_upload` with the same `upload_id`. Check `status` after a disconnect. Repeating confirmation within one hour of publication returns the original result. Cancel with `abort_upload`. Use `prefix` and `after` for `list`. |
+| `files` | Use `path` for `stat`, `read_stream` and `delete`. Add `if_version` for `delete_if_version`. For `list`, pass `prefix`, `page_size` and an optional `after`. Use `delimiter: "/"` to group directories. For `create_upload` send `path`, a fresh UUID as `upload_id` and the exact byte `size`. Add an optional `content_type` and one write condition. Send `upload_id` to `status`, `complete_upload` or `abort_upload`. You can also bind these requests to the original `path`. |
 
 #### Change a schema without losing data
 
@@ -117,7 +117,7 @@ In WIT package `cell:platform@1.0.0`, the `application` world imports `resources
 
 #### Stream data and build tools
 
-`resources::write_stream(Model::Files, json!({"path":"reports/a"}))` returns a writer. Await `send(&bytes).await` for each chunk before sending the next, then call `finish().await`. Dropping an unfinished writer cancels the stream. Use `resources::read_stream(Model::Files,json!({"path":"reports/a"}))` and `next_chunk().await` to read. For capacity KV, use `Model::Capacity` and `key`. Check the outcome of interrupted writes before attempting them again, including direct uploads.
+Use [typed file handles](data-models.md#file-access) for attachments. For capacity KV, call `resources::write_stream(Model::Capacity, json!({"key":"reports/a"}))` and `resources::read_stream(Model::Capacity, json!({"key":"reports/a"}))`. Await `send(&bytes).await` before the next chunk and `finish().await` to commit. Dropping an unfinished writer cancels the stream. A WIT file reader provides `snapshot()` and the P3 `forward-file` operation takes ownership of the unread handle. Capacity readers have no file snapshot.
 
 Management data routes start with `/_cell/resources` locally and `/spaces/{space_id}/resources` in the cloud. Append `/{resource}/{action}` for shared data or structural changes. Append `/users/{realm_id}/{user_id}/{resource}/{action}` or `/workspaces/{realm_id}/{workspace_id}/{resource}/{action}` for one target. The cloud directories at `/users/list` and `/workspaces/list` accept a POST with optional `realm_id`, the matching `user_id` or `workspace_id`, `query` and top-level pagination fields. Append `/config/{action}` for configuration. Prefer the CLI for session access.
 
@@ -125,7 +125,7 @@ Management data routes start with `/_cell/resources` locally and `/spaces/{space
 - POST `read_stream` with JSON to receive raw bytes.
 - PUT `write_stream` with query parameters and a raw byte body. JSON CLI commands don't forward binary streams.
 
-For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 404 can indicate a missing resource. A 409 signals a conflict and a 412 signals a version mismatch. If you receive `OUTCOME_UNKNOWN`, check the original result.
+For failures, inspect `status`, `name`, `message`, `data` and the request ID. A `done` receipt only confirms the management step. Verify the action's required result, target, version or upload ID and each batch item. A rejected or malformed result cannot confirm the intended change. Keep the operation ID. Honor `Retry-After` for safe retries. A numeric platform delay is available as `data.retry_after_secs` in CLI and resource errors. HTTP 413 `FILE_TOO_LARGE` requires a smaller file. HTTP 429 `FILE_QUOTA_EXCEEDED` identifies the exhausted allowance in `data.quota`. On `FILE_BUDGET_CHANGED` or `FILE_USAGE_UNAVAILABLE`, check the original operation or upload before making a new request. A 404 can indicate a missing resource. A 409 signals a conflict and a 412 signals a version mismatch. If you receive `OUTCOME_UNKNOWN`, check the original result.
 
 | Task | Guide |
 | --- | --- |
@@ -144,7 +144,7 @@ Use separate Spaces for mutually untrusted code. Use User data scope for private
 use cell_sdk::resources::{self, Model};
 use serde_json::{json, Value};
 
-async fn read_logo_and_profile(id: &str) -> resources::Result<(Value, Value)> {
+async fn read_logo_and_profile(id: &str) -> resources::Result<(resources::FileInfo, Value)> {
     let profiles = resources::open(Model::Documents, "profiles", Some(&json!({}))).await?;
     let profile = profiles.get(id).await?;
     let logo = resources::files().stat("branding/logo.svg").await?;

@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { teamDocs } from "./client.mjs"
 
 test("switching teams cannot redirect an open document or a pending save", async () => {
-  const client = { request: async (cell, path, options) => ({ cell, path, ...options }) }
+  const client = { request: async (cell, path, options) => ({ status: 200, body: { cell, path, ...options } }) }
   assert.throws(() => teamDocs(client), /Select a workspace/)
   const studio = teamDocs(client, "north")
   const pending = studio.save("New draft")

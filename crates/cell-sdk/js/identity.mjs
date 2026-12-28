@@ -10,10 +10,26 @@ function name(value) {
     throw new Error("Invalid name")
   return value
 }
-function pathOf(cell, path) {
-  if (typeof path !== "string" || !/^\/(?:[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?$/.test(path))
-    throw new Error("Invalid path")
-  return name(cell) + path
+function plain(value) {
+  if (value === null || typeof value !== "object") return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+function pathOf(cell, path, query, workspace) {
+  if (typeof path !== "string" || !path.startsWith("/") || (path !== "/" &&
+      path.slice(1).split("/").some(part => !/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(part))))
+    throw new TypeError("Invalid path")
+  if (workspace !== undefined) id(workspace)
+  const target = name(cell) + path
+  if (query === undefined) return target
+  if (!plain(query)) throw new TypeError("Expected a query object")
+  const fields = Object.entries(query).map(([key, value]) => {
+    if (!key || /[\x00-\x1f\x7f]/.test(key) ||
+        !(typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)))
+      throw new TypeError("Expected query parameters with scalar values")
+    return encodeURIComponent(key) + "=" + encodeURIComponent(value)
+  })
+  return fields.length ? target + "?" + fields.join("&") : target
 }
 function endpoints({ api = "https://api.cell.cool", runtime, space, region = "run" }) {
   name(space)
@@ -28,19 +44,77 @@ function endpoints({ api = "https://api.cell.cool", runtime, space, region = "ru
     cell: host + (host.startsWith("http:") ? "/" + space : "") + "/",
   }
 }
-function fail(status, body, requestId) {
+// The handler crosses a credential boundary. Only expose recovery fields, not
+// upstream messages, full request bodies, signed URLs or arbitrary metadata.
+function details(input) {
+  if (!plain(input)) return
+  const data = {}
+  for (const key of ["current_version", "expected_version", "retry_after_secs", "max_bytes",
+    "max_file_bytes", "max_file_count", "max_file_storage_bytes", "monthly_file_uploads",
+    "monthly_file_upload_bytes", "limit", "used", "requested"]) {
+    const value = input[key]
+    if (Number.isSafeInteger(value) && value >= 0) data[key] = value
+    if (key.endsWith("version") && (value === null || (typeof value === "string" &&
+        /^[A-Za-z0-9_.:-]{1,128}$/.test(value) && !scoped(value)))) data[key] = value
+  }
+  for (const key of ["operation_id", "upload_id", "submission_id"]) {
+    if (validId(input[key])) data[key] = input[key]
+  }
+  for (const key of ["field", "pointer", "code", "phase", "action", "quota"]) {
+    const value = input[key]
+    if (typeof value === "string" && /^[A-Za-z0-9_.~/-]{1,128}$/.test(value) && !scoped(value)) data[key] = value
+  }
+  if (Array.isArray(input.fields)) {
+    data.fields = input.fields.slice(0, 100).flatMap(item => {
+      const field = details({ pointer: item?.pointer, code: item?.code })
+      return field?.pointer && field.code ? [field] : []
+    })
+  }
+  if (Object.keys(data).length) return data
+}
+function headerValue(headers, key) {
+  return headers?.get ? headers.get(key) :
+    Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === key)?.[1]
+}
+function metadata(headers) {
+  const get = key => headerValue(headers, key)
+  const request = get("x-request-id")
+  const operation = get("x-operation-id")
+  const retry = get("retry-after")
+  return {
+    requestId: typeof request === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(request) && !scoped(request) ? request : undefined,
+    operationId: validId(operation) ? operation : undefined,
+    phase: get("x-operation-phase"),
+    retryAfter: typeof retry === "string" && (/^\d{1,16}$/.test(retry) ||
+      (/^[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT$/.test(retry) && Number.isFinite(Date.parse(retry)))) ? retry : undefined,
+    contentType: get("content-type") || "application/octet-stream",
+  }
+}
+function fail(status, body, meta = {}, original) {
   const error = new Error("Cell request failed")
   error.status = status
-  error.code = body?.name
-  error.requestId = requestId
-  error.operationId = body?.data?.operation_id
-  if (error.code === "OWNERSHIP_BLOCKED") error.workspaces = body?.data?.workspaces
+  if (typeof body?.name === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(body.name)) error.code = body.name
+  error.requestId = meta.requestId
+  error.retryAfter = meta.retryAfter
+  error.data = details(body?.data)
+  error.operationId = validId(original) ? original :
+    meta.operationId ?? error.data?.operation_id ?? (validId(body?.operation_id) ? body.operation_id : undefined)
+  error.uploadId = error.data?.upload_id
+  if (error.code === "OWNERSHIP_BLOCKED" && Array.isArray(body?.data?.workspaces))
+    error.workspaces = body.data.workspaces.filter(row => validId(row?.workspace_id) && typeof row.name === "string" &&
+      ["active", "frozen", "pending"].includes(row.status) && Number.isSafeInteger(row.version))
+      .map(({ workspace_id, name, status, version }) => ({ workspace_id, name, status, version }))
   throw error
 }
-function unconfirmed(operationId, requestId, pending = false) {
+function unconfirmed(operationId, meta = {}, pending = false, data) {
   fail(pending ? 202 : 502, {
-    name: pending ? "OPERATION_PENDING" : "OUTCOME_UNKNOWN", data: { operation_id: operationId },
-  }, requestId)
+    name: pending ? "OPERATION_PENDING" : "OUTCOME_UNKNOWN", data,
+  }, { ...meta, operationId: validId(operationId) ? operationId : meta.operationId })
+}
+function failedReply(status, body, meta, write, original) {
+  if (write && (meta.phase === "unknown" || (status >= 500 && !body?.name)))
+    unconfirmed(original, meta, false, body?.data)
+  fail(status, body, meta, original)
 }
 function sameId(a, b) {
   return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase()
@@ -49,25 +123,80 @@ function requiresConfirmation(action, data) {
   return action === "revoke" || action === "unbind" || (action === "workspace" &&
     !["get", "list", "members", "preview", "invite_history"].includes(data?.action))
 }
+function timestamp(value) {
+  return typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    Number.isFinite(Date.parse(value))
+}
+function validWindow(value) {
+  return timestamp(value?.created_at) && timestamp(value.expires_at) &&
+    Date.parse(value.created_at) < Date.parse(value.expires_at)
+}
+function workspaceView(value) {
+  const offer = value.transfer
+  return value.status === "active" && ["owner", "editor", "viewer"].includes(value.role) &&
+    typeof value.name === "string" && value.name.trim() !== "" &&
+    (value.description === null || typeof value.description === "string") &&
+    validId(value.owner_account_id) && timestamp(value.owner_joined_at) &&
+    timestamp(value.joined_at) && timestamp(value.created_at) && timestamp(value.updated_at) &&
+    Date.parse(value.created_at) <= Date.parse(value.updated_at) &&
+    (offer === null || (validWindow(offer) && validId(offer.id) && validId(offer.account_id) &&
+      ["pending", "expired"].includes(offer.status)))
+}
+function matchesChange(command, body, result) {
+  switch (command.action) {
+    case "create":
+    case "update":
+      return workspaceView(result) && result.role === "owner" &&
+        typeof command.name === "string" && result.name === command.name.trim() &&
+        (command.action !== "create" || result.transfer === null) &&
+        ((command.action === "update" && command.description === undefined) ||
+         result.description === (command.description?.trim() || null))
+    case "accept":
+      return workspaceView(result) && typeof body.joined === "boolean" &&
+        (!body.joined || result.role !== "owner")
+    case "transfer":
+      return workspaceView(result) && result.role === "owner" && result.transfer?.status === "pending" &&
+        sameId(result.transfer.account_id, command.account_id)
+    case "accept_transfer":
+    case "cancel_transfer":
+      return workspaceView(result) && result.role === "owner" && result.transfer === null &&
+        sameId(result.offer_id, command.offer_id)
+    case "delete": return body.status === "deleted"
+    case "change":
+      return sameId(body.account_id, command.account_id) && body.role === command.role && timestamp(body.joined_at)
+    case "invite":
+      return sameId(body.invite?.workspace_id, command.workspace_id) && validId(body.invite.id) &&
+        validId(body.invite.created_by) && validWindow(body.invite) && body.invite.role === command.role &&
+        typeof body.secret === "string" && body.secret.trim().length > 0
+    case "revoke": return sameId(body.invite_id, command.invite_id)
+    case "remove": return sameId(body.account_id, command.account_id)
+    case "leave": return validId(body.account_id)
+    default: return false
+  }
+}
 // The client-generated operation ID identifies an attempt. It cannot establish its result.
-function checkReceipt(status, body, action, command, requestId) {
+function checkReceipt(status, body, action, command, meta = {}) {
   const original = command?.operation_id
   if (original && body?.operation_id != null && !sameId(body.operation_id, original))
-    unconfirmed(original, requestId)
+    unconfirmed(original, meta)
   const operation = original ?? body?.operation_id
+  if (requiresConfirmation(action, command) && meta.operationId && operation && !sameId(operation, meta.operationId))
+    unconfirmed(operation, meta)
   if (status === 202 || ["pending", "accepted"].includes(body?.status) ||
-      ["pending", "accepted"].includes(body?.phase))
-    unconfirmed(operation, requestId, true)
-  if (!body || typeof body !== "object" || Array.isArray(body))
-    unconfirmed(operation, requestId)
+      ["pending", "accepted"].includes(body?.phase) || ["pending", "accepted"].includes(meta.phase))
+    unconfirmed(operation, meta, true)
+  if (requiresConfirmation(action, command) && meta.phase && meta.phase !== "done")
+    unconfirmed(operation, meta)
+  if (!plain(body)) unreadable(status, requiresConfirmation(action, command), operation, meta)
   if ((action === "revoke" || action === "unbind") &&
       (body.status !== "confirmed" || body.revoked !== true))
-    unconfirmed(operation, requestId)
+    unconfirmed(operation, meta)
   if (action !== "workspace" || !requiresConfirmation(action, command)) return
   if (!validId(original) || !sameId(body.operation_id, original) || body.phase !== "done")
-    unconfirmed(original, requestId)
+    unconfirmed(original, meta)
   if (command.action === "close") {
-    if (!validId(body.account_id)) unconfirmed(original, requestId)
+    if (!validId(body.account_id)) unconfirmed(original, meta)
     return
   }
   const result = command.action === "accept" ? body.workspace : body
@@ -75,27 +204,60 @@ function checkReceipt(status, body, action, command, requestId) {
       result.version < 1 || (command.action === "create" && result.version !== 1) ||
       (command.expected_version != null && result.version !== command.expected_version + 1) ||
       (command.workspace_id && !sameId(result.workspace_id, command.workspace_id)))
-    unconfirmed(original, requestId)
-  if ((command.action === "accept" && typeof body.joined !== "boolean") ||
-      (command.action === "transfer" && (!validId(body.transfer?.id) ||
-        !sameId(body.transfer.account_id, command.account_id))) ||
-      (command.action === "accept_transfer" && (body.role !== "owner" || body.transfer !== null)) ||
-      (command.action === "cancel_transfer" && body.transfer !== null) ||
-      (command.action === "delete" && body.status !== "deleted") ||
-      (command.action === "change" && (!sameId(body.account_id, command.account_id) || body.role !== command.role)) ||
-      (command.action === "invite" && (!sameId(body.invite?.workspace_id, command.workspace_id) ||
-        !validId(body.invite.id) || body.invite.role !== command.role ||
-        typeof body.secret !== "string" || !body.secret)))
-    unconfirmed(original, requestId)
+    unconfirmed(original, meta)
+  if (!matchesChange(command, body, result)) unconfirmed(original, meta)
 }
-async function jsonReply(response, action, data) {
+function businessResult(status, body, meta, method, original) {
+  const operationId = meta.operationId ?? (validId(body?.operation_id) ? body.operation_id : undefined)
+  // A plain application object can have its own "phase" field. Interpret it
+  // as a write receipt only when there is an operation to confirm.
+  const tracked = method !== "GET" && (validId(original) || operationId)
+  if (tracked && ((validId(original) && operationId && !sameId(original, operationId)) ||
+      (body?.operation_id !== undefined && !sameId(body.operation_id, operationId))))
+    unconfirmed(original ?? operationId, meta, false, body?.data)
+  if (status === 202 || ["pending", "accepted"].includes(meta.phase) ||
+      (tracked && ["pending", "accepted"].includes(body?.phase)))
+    unconfirmed(original ?? operationId, meta, true, body?.data)
+  if (method !== "GET" && ((meta.phase && meta.phase !== "done") ||
+      (tracked && body?.phase !== undefined && body.phase !== "done")))
+    unconfirmed(original ?? operationId, meta, false, body?.data)
+  if (status !== 204 && body === undefined) unreadable(status, method !== "GET", original, meta)
+  return { status, body: status === 204 ? null : body, requestId: meta.requestId, ...(operationId && { operationId }) }
+}
+function checkBusinessInput(method, data, envelope) {
+  if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method) ||
+      (method === "GET" && data !== undefined)) throw new TypeError("Invalid business request")
+  if (data === undefined && !envelope) return
+  return JSON.stringify(envelope ?? data, function(key, value) {
+    // JSON.stringify calls toJSON before the replacer, so check the original
+    // value as well. A Blob, Map or nested typed array is never a JSON object.
+    const raw = this[key]
+    if (this === envelope && raw === undefined) return
+    if (typeof raw?.toJSON === "function" || (raw !== null && !(typeof raw === "string" || typeof raw === "boolean" ||
+        Number.isFinite(raw) || Array.isArray(raw) || plain(raw))))
+      throw new TypeError("Expected JSON data. Use upload() for bytes")
+    return value
+  })
+}
+function isWrite(action, method, data) {
+  return action === "request" ? method !== "GET" : requiresConfirmation(action, data) ||
+    ["profile", "complete"].includes(action)
+}
+function unavailable(write, original) {
+  if (write) unconfirmed(original)
+  fail(502, { name: "NETWORK_ERROR" })
+}
+function unreadable(status, write, original, meta) {
+  if (status === 202) unconfirmed(original, meta, true)
+  if (write && (status < 300 || status >= 500)) unconfirmed(original, meta)
+  fail(status >= 400 ? status : 502, { name: "INVALID_API_RESPONSE" }, meta)
+}
+async function jsonReply(response, action, data, method, meta) {
+  if (action === "request" && response.status === 204) return null
   try {
     return await response.json()
   } catch {
-    const requestId = response.headers.get("x-request-id")
-    if (!response.ok && (response.status < 500 || !requiresConfirmation(action, data)))
-      fail(response.status, { name: "INVALID_API_RESPONSE" }, requestId)
-    unconfirmed(data?.operation_id, requestId, response.status === 202)
+    unreadable(response.status, isWrite(action, method, data), data?.operation_id, meta)
   }
 }
 const operations = ["account", "sessions", "profile", "workspace", "unbind", "revoke"]
@@ -108,31 +270,201 @@ function currentLogout(action, data) {
   return action === "revoke" && !data.session_id && !data.application_id
 }
 
+function randomId() {
+  if (!globalThis.crypto?.randomUUID) throw new Error("Provide a secure randomUUID function or explicit IDs")
+  return globalThis.crypto.randomUUID()
+}
+const loopback = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?(?:\/|$)/
+function uploadPolicy(origins) {
+  if (origins === undefined) return
+  if (!Array.isArray(origins) || !origins.length) throw new TypeError("Expected exact upload origins")
+  return new Set(origins.map(origin))
+}
+// Keep the signature byte-for-byte. Do not resolve a relative address, an
+// authority supplied by a page, or an encoded traversal against the app URL.
+function checkDestination(url, origins, local) {
+  const match = typeof url === "string" && /^(https?:\/\/[a-z0-9.-]+(?::\d{1,5})?)(\/[^?#]+)(?:\?[^#]*)?$/.exec(url)
+  if (!match || /[\x00-\x20\\#\x7f]/.test(url)) return false
+  const [, host, path] = match
+  if ((origins && !origins.has(host)) || (loopback.test(host) ? !local : !host.startsWith("https:"))) return false
+  try {
+    return path.slice(1).split("/").every(part => {
+      const decoded = decodeURIComponent(part)
+      return decoded && decoded !== "." && decoded !== ".." && !/[\x00-\x1f/\\\x7f]/.test(decoded)
+    })
+  } catch {
+    return false
+  }
+}
+function transferReply(reply) {
+  if (!reply || !Number.isInteger(reply.status) || reply.status < 200 || reply.status >= 300 ||
+      reply.status === 202 || !plain(reply.body))
+    unconfirmed(reply?.operationId, reply, reply?.status === 202)
+  return reply
+}
+function checkedFile(reply, body, command) {
+  if (!plain(body) || Object.keys(body).length !== 7 || !sameId(body.upload_id, command.upload_id) || body.path !== command.path ||
+      body.content_type !== command.content_type || body.size !== command.size ||
+      !validId(body.version) || sameId(body.version, command.if_version) ||
+      !Number.isSafeInteger(body.created_at) || body.created_at < 0 ||
+      !Number.isSafeInteger(body.updated_at) || body.updated_at < 0)
+    unconfirmed(reply.operationId, reply)
+  return { ...reply, body }
+}
+async function publishFile(call, { file, path, content_type, upload_id, if_absent, if_version },
+  origins, local, put, randomUUID = randomId) {
+  if (typeof path !== "string" || /[\\\x00-\x1f\x7f-\x9f]/.test(path) ||
+      path.split("/").some(part => !part || part === "." || part === ".."))
+    throw new TypeError("Expected a relative file path")
+  if ((if_absent !== undefined && if_absent !== true) ||
+      (if_version !== undefined && (if_absent !== undefined || !validId(if_version))))
+    throw new TypeError("Choose if_absent or if_version")
+  const type = content_type ?? (file.type || "application/octet-stream")
+  if (typeof type !== "string" || !/^[\x20-\x7e]+$/.test(type) || type.trim() !== type)
+    throw new TypeError("Invalid content type")
+  const command = {
+    action: "create_upload", upload_id: id(upload_id === undefined ? randomUUID() : upload_id),
+    path, size: file instanceof ArrayBuffer ? file.byteLength : file.size, content_type: type,
+    ...(if_version === undefined ? { if_absent: true } : { if_version }),
+  }
+  try {
+    const started = transferReply(await call({ ...command }))
+    const ticket = started.body
+    if (!sameId(ticket.upload_id, command.upload_id)) unconfirmed(started.operationId, started)
+    if (ticket.state === "published") {
+      if (Object.keys(ticket).length !== 4 || ticket.path !== command.path) unconfirmed(started.operationId, started)
+      return checkedFile(started, ticket.result, command)
+    }
+    if (Object.keys(ticket).length !== 3 || !Number.isSafeInteger(ticket.expires_at) ||
+        ticket.expires_at <= Date.now() / 1000 || !checkDestination(ticket.url, origins, local))
+      fail(502, { name: "INVALID_UPLOAD_TARGET" }, started)
+    let response
+    try {
+      response = await put(ticket.url, file, type)
+    } catch {
+      // Network exceptions can contain the signed URL. Never propagate them.
+      unconfirmed(started.operationId, started)
+    }
+    if (response.status === 202) unconfirmed(started.operationId, started, true)
+    if (response.redirected || ![200, 201, 204].includes(response.status))
+      fail(response.status || 502, { name: "UPLOAD_FAILED" }, started)
+    const completed = transferReply(await call({ action: "complete_upload", upload_id: command.upload_id }))
+    return checkedFile(completed, completed.body, command)
+  } catch (error) {
+    throw Object.assign(new Error("File upload failed"), {
+      code: error?.code ?? "OUTCOME_UNKNOWN", uploadId: command.upload_id,
+      status: error?.status, requestId: error?.requestId, retryAfter: error?.retryAfter,
+      operationId: error?.operationId, data: error?.data,
+    })
+  }
+}
+
+// For trusted Web transports. The caller retains its own authentication on
+// the two JSON commands. The storage PUT carries only the raw file and its type.
+export async function uploadFile(call, options, transport = fetch, { uploadOrigins } = {}) {
+  if (!(options?.file instanceof ArrayBuffer || (typeof Blob !== "undefined" && options?.file instanceof Blob)))
+    throw new TypeError("Expected a Blob or ArrayBuffer")
+  return publishFile(call, options, uploadPolicy(uploadOrigins), loopback.test(globalThis.location?.origin),
+    (url, file, type) => transport(url, {
+      method: "PUT", body: file, headers: { "content-type": type }, credentials: "omit",
+      redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal: AbortSignal.timeout(65000),
+    }))
+}
+
+function downloadOptions(options) {
+  if (!plain(options) || Object.keys(options).some(key => key !== "workspace" && key !== "query"))
+    throw new TypeError("A download accepts only a workspace and query")
+  return options
+}
+// A regular endpoint may stream an unknown number of bytes. A Files snapshot
+// is identified by its version and must include the exact, unencoded length.
+function downloadHeaders(status, headers, meta, expected) {
+  const get = key => headerValue(headers, key)
+  const version = get("x-file-version")
+  const etag = get("etag")
+  const raw = get("content-length")
+  const encoding = get("content-encoding")
+  const encoded = encoding != null && encoding !== "identity"
+  const size = raw != null && !encoded ? Number(raw) : undefined
+  const snapshot = version != null || expected !== undefined
+  if (status !== 200 || get("content-range") != null ||
+      (size !== undefined && (!/^\d+$/.test(raw) || !Number.isSafeInteger(size))) ||
+      (snapshot && (size === undefined || !get("content-type") || !validId(version) ||
+        etag !== '"' + version + '"' || (expected !== undefined && version !== expected))))
+    unreadable(status, false, undefined, meta)
+  return { ...(size !== undefined && { size }), ...(snapshot && { version, etag }) }
+}
+function webDownload(response, meta, expected) {
+  try {
+    const file = downloadHeaders(response.status, response.headers, meta, expected)
+    if (!response.body && file.size !== 0) unreadable(response.status, false, undefined, meta)
+    return file
+  } catch (error) {
+    // Reject a stale/partial response before consuming the stream.
+    response.body?.cancel().catch(() => {})
+    throw error
+  }
+}
+function downloaded(file, body, meta) {
+  const size = body instanceof ArrayBuffer ? body.byteLength : body.size
+  if (file.size !== undefined && size !== file.size) unreadable(200, false, undefined, meta)
+  return { status: 200, body, contentType: meta.contentType, requestId: meta.requestId, ...file }
+}
+function miniError(data) {
+  if (!(data instanceof ArrayBuffer)) return data
+  if (data.byteLength > 65536) return
+  try {
+    const bytes = new Uint8Array(data)
+    const text = typeof TextDecoder !== "undefined" ? new TextDecoder().decode(bytes) :
+      decodeURIComponent(Array.from(bytes, b => "%" + b.toString(16).padStart(2, "0")).join(""))
+    return JSON.parse(text)
+  } catch {
+    return
+  }
+}
 export function miniProgram(config, wx) {
   const url = endpoints(config)
+  const origins = uploadPolicy(config.uploadOrigins)
   const target = { application_id: config.applicationId, binding_id: config.bindingId }
   let session, loginPromise, generation = 0
-  function send(destination, data, method = "POST", token, workspace, action) {
+  function request(options) {
+    return new Promise((resolve, reject) => wx.request({ ...options, success: resolve, fail: reject }))
+  }
+  async function send(destination, data, method = "POST", token, workspace, action = "request", expectedVersion) {
+    const business = action === "request" || action === "download"
+    const binary = action === "download"
+    const payload = business ? checkBusinessInput(method, data) : data
     const header = { "content-type": "application/json" }
-    if (action && url.region !== "run") header["X-Cell-Region"] = url.region
+    if (!business && url.region !== "run") header["X-Cell-Region"] = url.region
     if (token) header["X-Cell-Session"] = token
     if (workspace) header["X-Cell-Workspace"] = workspace
-    return new Promise((resolve, reject) => wx.request({
-      url: destination, method, header, data, timeout: 15000,
-      success: ({ statusCode, data, header }) => resolve({ statusCode, data, header }),
-      fail: () => reject(new Error("Cell unavailable")),
-    })).catch(error => {
-      if (requiresConfirmation(action, data)) unconfirmed(data?.operation_id)
-      throw error
-    }).then(({ statusCode, data: reply, header }) => {
-      const requestId = header?.["x-request-id"] ?? header?.["X-Request-Id"]
-      if (statusCode >= 200 && statusCode < 300) {
-        if (action) checkReceipt(statusCode, reply, action, data, requestId)
-        return reply
+    const write = isWrite(action, method, data)
+    const response = await request({
+      url: destination, method, header, data: payload, timeout: binary ? 65000 : 15000,
+      ...(business && { dataType: "text" }), ...(binary && { responseType: "arraybuffer" }),
+    }).catch(() => unavailable(write, data?.operation_id))
+    const { statusCode } = response
+    const meta = metadata(response.header)
+    // wx's default decoder may return invalid JSON as a string. Decode the
+    // raw text explicitly so JSON strings remain distinct from a broken reply.
+    let reply = response.data
+    if (business && !binary && typeof reply === "string" && statusCode !== 204) {
+      try { reply = JSON.parse(reply) }
+      catch { unreadable(statusCode, write, data?.operation_id, meta) }
+    }
+    if (statusCode >= 200 && statusCode < 300) {
+      if (binary) {
+        if (statusCode === 202) unconfirmed(miniError(reply)?.operation_id, meta, true)
+        if (!(reply instanceof ArrayBuffer)) unreadable(statusCode, false, undefined, meta)
+        return downloaded(downloadHeaders(statusCode, response.header, meta, expectedVersion), reply, meta)
       }
-      if (statusCode === 401 && action && session === token) session = undefined
-      fail(statusCode, reply, requestId)
-    })
+      if (business) return businessResult(statusCode, reply, meta, method, data?.operation_id)
+      checkReceipt(statusCode, reply, action, data, meta)
+      return reply
+    }
+    if (statusCode === 401 && !business && session === token) session = undefined
+    const error = binary ? miniError(reply) : reply
+    failedReply(statusCode, error, meta, write, data?.operation_id)
   }
   function auth(action, data, token) {
     return send(url.auth + action, data, "POST", token, undefined, action)
@@ -185,8 +517,31 @@ export function miniProgram(config, wx) {
       if (action === "workspace" && data.action === "close" && session === token) session = undefined
       return result
     },
-    async request(cell, path, { method = "GET", data, workspace } = {}) {
-      return send(url.cell + pathOf(cell, path), data, method, requireSession(), workspace)
+    async request(cell, path, { method = "GET", data, query, workspace } = {}) {
+      return send(url.cell + pathOf(cell, path, query, workspace), data, method, requireSession(), workspace)
+    },
+    async download(cell, path, options = {}) {
+      const { query, workspace } = downloadOptions(options)
+      return send(url.cell + pathOf(cell, path, query, workspace), undefined, "GET", requireSession(), workspace,
+        "download", query?.if_version)
+    },
+    async upload(cell, path, options) {
+      if (!(options?.file instanceof ArrayBuffer)) throw new TypeError("Expected an ArrayBuffer")
+      if (!origins) throw new TypeError("Configure trusted uploadOrigins before uploading")
+      const token = requireSession()
+      const { workspace } = options
+      const destination = url.cell + pathOf(cell, path, undefined, workspace)
+      const current = () => { if (token !== session) fail(401) }
+      return publishFile(data => {
+        current()
+        return send(destination, data, "POST", token, workspace)
+      }, options, origins, loopback.test(url.cell), async (url, data, type) => {
+        current()
+        const response = await request({
+          url, data, method: "PUT", header: { "content-type": type }, timeout: 65000, dataType: "text",
+        })
+        return { status: response.statusCode }
+      }, config.randomUUID)
     },
     logout: () => logout(),
   }
@@ -221,12 +576,26 @@ export function webHandler(config, transport = fetch) {
     }
     function set(name, value, ttl) { out.append("set-cookie", name + "=" + value + settings + ttl) }
     try {
-      const { action, data = {}, cell, path, method, workspace } = await request.json()
+      const input = await request.json()
+      if (!plain(input)) return respond({}, 400)
+      const { action, cell, path, method, query, workspace } = input
+      const business = action === "request" || action === "download"
+      const binary = action === "download"
+      const data = business ? input.data : input.data === undefined ? {} : input.data
       const token = read(key)
-      if (!data || typeof data !== "object" || Array.isArray(data)) return respond({}, 400)
+      let endpoint, encoded
+      if (business) {
+        try {
+          if (binary && method !== "GET") return respond({}, 400)
+          encoded = checkBusinessInput(method, data)
+          endpoint = url.cell + pathOf(cell, path, query, workspace)
+        } catch {
+          return respond({}, 400)
+        }
+      } else if (!plain(data) || workspace !== undefined || query !== undefined) return respond({}, 400)
       async function send(destination, payload, authenticated, verb = "POST") {
         const headers = { "content-type": "application/json", origin: site }
-        if (action !== "request" && url.region !== "run") headers["x-cell-region"] = url.region
+        if (!business && url.region !== "run") headers["x-cell-region"] = url.region
         if (authenticated) {
           if (!scoped(token, target.binding_id)) fail(401)
           headers["x-cell-session"] = token
@@ -235,18 +604,37 @@ export function webHandler(config, transport = fetch) {
         let res
         try {
           res = await transport(destination, {
-            method: verb, headers, body: verb === "GET" ? undefined : JSON.stringify(payload),
-            redirect: "error", signal: AbortSignal.timeout(15000),
+            method: verb, headers, body: business ? encoded : JSON.stringify(payload),
+            redirect: "error", signal: AbortSignal.timeout(binary ? 65000 : 15000),
           })
         } catch {
-          unconfirmed(payload.operation_id)
+          unavailable(isWrite(action, verb, payload), payload?.operation_id)
         }
-        const requestId = res.headers.get("x-request-id")
-        if (requestId) out.set("x-request-id", requestId)
-        if (authenticated && action !== "request" && action !== "complete" && res.status === 401) set(key, "", 0)
-        const body = await jsonReply(res, action, payload)
-        if (!res.ok) fail(res.status, body, requestId)
-        if (action !== "request") checkReceipt(res.status, body, action, payload, requestId)
+        const meta = metadata(res.headers)
+        if (meta.requestId) out.set("x-request-id", meta.requestId)
+        if (meta.retryAfter) out.set("retry-after", meta.retryAfter)
+        if (meta.operationId) out.set("x-operation-id", meta.operationId)
+        if (authenticated && !business && action !== "complete" && res.status === 401) set(key, "", 0)
+        if (binary && res.ok && res.status !== 202) {
+          const file = webDownload(res, meta, query?.if_version)
+          if (file.size !== undefined) out.set("content-length", String(file.size))
+          if (file.version) {
+            out.set("x-file-version", file.version)
+            out.set("etag", file.etag)
+          }
+          out.set("content-type", meta.contentType)
+          out.set("content-disposition", "attachment")
+          out.set("x-content-type-options", "nosniff")
+          out.set("content-security-policy", "sandbox")
+          return new Response(res.body, { status: res.status, headers: out })
+        }
+        const body = await jsonReply(res, action, payload, verb, meta)
+        if (!res.ok) failedReply(res.status, body, meta, isWrite(action, verb, payload), payload?.operation_id)
+        if (business) {
+          businessResult(res.status, body, meta, verb, payload?.operation_id)
+          return res.status === 204 ? new Response(null, { status: 204, headers: out }) : respond(body, res.status)
+        }
+        checkReceipt(res.status, body, action, payload, meta)
         return body
       }
       if (action === "applications")
@@ -277,8 +665,7 @@ export function webHandler(config, transport = fetch) {
         set(key, r.session_token, ttl)
         return respond({ account: r.account })
       }
-      if (action === "request" && ["GET", "PUT", "POST", "DELETE", "PATCH"].includes(method))
-        return respond(await send(url.cell + pathOf(cell, path), data, true, method))
+      if (business) return await send(endpoint, data, true, method)
       if (!operations.includes(action)) return respond({}, 400)
       if (currentLogout(action, data)) {
         set(key, "", 0)
@@ -291,7 +678,9 @@ export function webHandler(config, transport = fetch) {
       }
       return respond(result)
     } catch (error) {
-      return respond({ code: error.code, operation_id: error.operationId, workspaces: error.workspaces }, error.status || (error instanceof SyntaxError ? 400 : 502))
+      return respond({
+        code: error.code, operation_id: error.operationId, workspaces: error.workspaces, data: error.data,
+      }, error.status || (error instanceof SyntaxError ? 400 : 502))
     }
   }
 }
@@ -310,35 +699,59 @@ export function takeRegistrationInvite() {
 
 // Browser companion to webHandler. Post only to the application's own origin.
 // The browser supplies the HttpOnly cookies and the server checks origin and intent.
-export function webClient(path, transport = fetch) {
+export function webClient(path, transport = fetch, { uploadOrigins } = {}) {
   if (typeof path !== "string" || !/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(path))
     throw new Error("Expected a same-origin handler path")
+  const origins = uploadPolicy(uploadOrigins)
   async function send(body) {
+    const { action, method, data } = body
+    const binary = action === "download"
+    const expected = binary ? body.query?.if_version : undefined
+    const business = action === "request" || binary
+    if (business) pathOf(body.cell, body.path, body.query, body.workspace)
+    const encoded = business ? checkBusinessInput(method, data, body) : JSON.stringify(body)
     let res
     try {
       res = await transport(path, {
         method: "POST", credentials: "same-origin", redirect: "error",
         headers: { "content-type": "application/json", "x-cell-intent": "app" },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+        body: encoded, signal: AbortSignal.timeout(binary ? 65000 : 15000),
       })
-    } catch (error) {
-      if (requiresConfirmation(body.action, body.data)) unconfirmed(body.data?.operation_id)
-      throw error
+    } catch {
+      unavailable(isWrite(action, method, data), data?.operation_id)
     }
-    const requestId = res.headers.get("x-request-id")
-    const result = await jsonReply(res, body.action, body.data)
-    if (!res.ok) fail(res.status, { name: result?.code, data: result }, requestId)
-    if (requiresConfirmation(body.action, body.data))
-      checkReceipt(res.status, result, body.action, body.data, requestId)
-    else if (res.status === 202)
-      unconfirmed(body.data?.operation_id ?? result?.operation_id, requestId, true)
+    const meta = metadata(res.headers)
+    if (binary && res.ok && res.status !== 202) {
+      const snapshot = webDownload(res, meta, expected)
+      const file = await res.blob().catch(() => unreadable(res.status, false, undefined, meta))
+      return downloaded(snapshot, file, meta)
+    }
+    const result = await jsonReply(res, action, data, method, meta)
+    if (!res.ok || (res.status === 202 && result?.code === "OPERATION_PENDING")) {
+      failedReply(res.status, {
+        name: result?.code, operation_id: result?.operation_id,
+        data: { ...result?.data, workspaces: result?.workspaces },
+      }, meta, isWrite(action, method, data), data?.operation_id)
+    }
+    if (action === "request") return businessResult(res.status, result, meta, method, data?.operation_id)
+    if (requiresConfirmation(action, data)) checkReceipt(res.status, result, action, data, meta)
+    else if (res.status === 202) unconfirmed(data?.operation_id ?? result?.operation_id, meta, true, result?.data)
     return result
   }
   const auth = (action, data = {}) => send({ action, data })
+  const request = (cell, path, { method = "GET", data, workspace, query } = {}) =>
+    send({ action: "request", cell, path, method, data, workspace, query })
   return {
-    auth, workspaces: workspaceClient(auth),
-    request: (cell, path, { method = "GET", data, workspace } = {}) =>
-      send({ action: "request", cell, path, method, data, workspace }),
+    auth, workspaces: workspaceClient(auth), request,
+    async download(cell, path, options = {}) {
+      const { workspace, query } = downloadOptions(options)
+      return send({ action: "download", cell, path, method: "GET", workspace, query })
+    },
+    async upload(cell, path, options) {
+      const workspace = options?.workspace
+      return uploadFile(data => request(cell, path, { method: "POST", data, workspace }),
+        options, transport, { uploadOrigins: origins && [...origins] })
+    },
     logout: () => auth("revoke"),
   }
 }
@@ -367,10 +780,7 @@ const orders = {
 
 // Both adapters reuse auth("workspace", command). The selected workspace is
 // always an explicit argument so overlapping requests cannot change teams.
-export function workspaceClient(auth, { randomUUID = () => {
-  if (!globalThis.crypto?.randomUUID) throw new Error("Provide a secure randomUUID function or explicit IDs")
-  return globalThis.crypto.randomUUID()
-} } = {}) {
+export function workspaceClient(auth, { randomUUID = randomId } = {}) {
   const read = (action, data) => auth("workspace", { action, ...data })
   async function page(action, data, { page_index = 0, page_size = 20, order_by = [] } = {}) {
     const seen = new Set()
@@ -403,6 +813,7 @@ export function workspaceClient(auth, { randomUUID = () => {
         status: known ? error.status : undefined,
         code: known && error.code ? error.code : "OUTCOME_UNKNOWN",
         requestId: error?.requestId, operationId: operation_id, workspaceId: data.workspace_id,
+        data: details(error?.data), retryAfter: error?.retryAfter,
       })
     }
   }

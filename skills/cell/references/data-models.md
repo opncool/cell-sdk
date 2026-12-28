@@ -170,6 +170,8 @@ async fn insert_order(code: &str, number: &str) -> resources::Result<Value> {
 
 Create the referenced table first during setup with `resources::open_or_create_table::<Customer>().await?`, then create the order table. Use `open_table` when serving a request that requires a prepared model. A missing customer prevents insertion. A duplicate business key raises a conflict. To update selected fields on conflict, use the `upsert` action with `conflict_target: "primary"`, `values` and `changes`. The checkout seed uses this inside a transaction so that rerunning it preserves the example's row count.
 
+An upsert returns `matched_key: null` on insertion. When it updates an existing row, `matched_key` lists the columns of the unique key in your selected view. Check all of them, allowing for explicit edits to a key. On a single-row result, `normalized` identifies any supplied values returned in canonical form, for example `{"price":"decimal","seen":"timestamp"}`. The other possible conversion is `reference` to a canonical UUID. Ordinary strings and JSON must match exactly. In particular, `"0001"` and `"1"` are different product codes.
+
 <a id="tables-query-example"></a>
 
 #### Query customers through orders and orders through line items
@@ -205,7 +207,7 @@ Express a rename explicitly as `old_name -> new_name` to preserve field identity
 
 ### Documents
 
-Use Documents to store flexible JSON by ID and edit individual paths. Objects preserve their keys and values, including nested arrays. Formatting and key order can change. Use Tables for field filters, custom sorting, indexes and joins.
+Use Documents to store flexible JSON by ID and edit individual paths. Keep documents within 121 levels of objects and arrays, including paths created by an edit, so they fit in a batched list response. Objects preserve their keys and values, including nested arrays. Formatting and key order can change. Use Tables for field filters, custom sorting, indexes and joins.
 
 ```json
 {
@@ -225,15 +227,74 @@ Different documents can be updated concurrently. Supply the expected version to 
 
 List documents in ID order with `list`. Use `pos.order_by` with `["id.asc"]` or `["id.desc"]`, and `no_total: true` when you only need the next page indicator. Use `count` for the number of documents in the current scope.
 
+<a id="file-access"></a>
+
 ### Files
 
-Files use logical paths such as `invoices/order-42.pdf`. Work with paths, metadata, versions, upload operations and their results. A path prefix grants no access. Check permissions on the corresponding order or user in the application.
+Use Files for small attachments and images. A path such as `invoices/order-42.pdf` is relative and at most 1,024 UTF-8 bytes. Use nonempty segments. Avoid backslashes, control characters, `.` and `..` segments. A prefix conveys no permission. Verify the current user and the user's right to access the record before returning a body or issuing a PUT.
 
-Stream small or generated content directly. For large browser uploads, start a direct upload through the SDK or Cell API, send the bytes to the returned temporary URL, then publish with the original `upload_id`. Treat the URL as a credential. Use it unchanged and keep it out of logs.
+#### Publish a file
 
-Pass `if_version` to guard an edit. The service checks it when the upload starts and when it publishes. A competing update or deletion causes a conflict. Without a version, the last successful publication wins and can recreate a deleted path. A stream uses no upload ID. If its completion response is lost, do not automatically repeat the write.
+Choose `if_absent: true` to create a new path or `if_version` to replace a version you reviewed. The service checks the condition before transfer and at publication. A conflict returns HTTP 412 with `VERSION_CONFLICT`. Check `data.current_version` before deciding how to proceed. With neither condition, the last successful publication wins and can recreate a deleted path.
 
-Direct uploads expire after 15 minutes. For one hour after publication, confirming again with the original ID returns the original result, even after a replacement. Cancellation cannot undo a published file. See [Concurrent uploads](transactions.md#file-upload).
+```rust
+use cell_sdk::resources::{self, FileWriteOptions};
+
+async fn create_note(text: &[u8]) -> resources::Result<resources::FileInfo> {
+    let options = FileWriteOptions {
+        size: Some(text.len() as u64),
+        content_type: Some("text/plain"),
+        if_absent: true,
+        ..Default::default()
+    };
+    let mut writer = resources::user()?.files().write_stream("note.txt", options).await?;
+    for bytes in text.chunks(64 * 1024) {
+        writer.send(bytes).await?;
+    }
+    writer.finish().await
+}
+```
+
+A stream has no upload ID. A disconnected write can still have committed. Check the original state before deciding whether to write again. For browser or Mini Program input, prefer a [fixed-length direct upload](transactions.md#file-upload). Keep the chosen ID and use the original scope to check its publication.
+
+#### Serve a download or a private preview
+
+```rust
+use cell_sdk::{resources, Response};
+
+async fn download_note(version: &str) -> resources::Result<Response> {
+    let file = resources::user()?.files().read_stream("note.txt", Some(version)).await?;
+    file.into_response()
+}
+```
+
+Use `None` to read the current version. The reader's `snapshot()` returns the exact size, content type, ETag and version of the selected bytes. Call `next_chunk().await` to process chunks **or** `into_response()` to forward the unread body once. The P3 host streams it without collecting the whole file in Wasm. It sends `Content-Length`, `Content-Type`, `ETag` and `X-File-Version`. The SDK defaults to a private, non-cacheable attachment with MIME sniffing disabled.
+
+Use a dedicated authenticated GET route. Keep untrusted HTML, SVG and other active content as attachments. For a preview, allow only the raster formats your application accepts. Use an image element, release the object URL when the view closes and treat the uploaded type as untrusted. Downloads and previews pass through your handler. No storage read URL is returned.
+
+#### Connect a browser or Mini Program
+
+The private `examples/checkout` service exposes `POST /files` for the four upload actions and `GET /files/{name}` for a download. These are application routes. Checkout stores each signed-in user's files separately and accepts a single safe filename. Keep the Cell secret on your server and add it only to these exact routes on the trusted runtime. Use the [JavaScript adapter](identity.md#application-identity) and the server example in `crates/cell-sdk/js/README.md`. Never expose the rest of Checkout to make file calls public.
+
+```js
+// browser is a signed-in webClient. Store the ID before the first network request.
+const upload_id = crypto.randomUUID()
+const file = document.querySelector('input[type="file"]').files[0]
+const { body: info } = await browser.upload("checkout", "/files", {
+  file, path: "photo.png", upload_id, content_type: "image/png"
+})
+const { body: blob } = await browser.download("checkout", "/files/photo.png", {
+  query: { if_version: info.version }
+})
+const preview = URL.createObjectURL(blob)
+const image = document.querySelector("img")
+image.onload = image.onerror = () => URL.revokeObjectURL(preview)
+image.src = preview
+```
+
+`upload()` defaults to create-only and sends the bytes once. Use `if_version` for edits. Allow PUT from your application origin in storage CORS and restrict `uploadOrigins` to trusted origins. Send the raw body without Cell credentials or cookies. The browser receives a Blob. For a versioned download, the client checks HTTP 200, the exact length, the ETag and the selected file version. Read `size`, `version` and `etag` on the download result when the endpoint returns file metadata. Mini Programs use an ArrayBuffer in each direction and require exact, registered upload origins without redirects. Call a dedicated session-protected file service from the Mini Program.
+
+`request()` handles JSON, `download()` handles binary responses. Preserve `status`, `requestId`, `retryAfter` and `uploadId` when available. With a lost reply, inspect the ID using `request()` and `{method:"POST", data:{action:"status",upload_id}}`. Do not automatically repeat the PUT. See [limits and metering](configuration.md#hosted-http-limits).
 
 ### Combine resources
 

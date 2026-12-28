@@ -12,10 +12,18 @@ interface resources {
     /// Before using Workspace handles require the host's verified membership.
     /// This call neither selects a tenant nor changes the default Space.
     require-workspace: func() -> result<_,reply>;
+    /// All fields refer to the immutable body selected by this single read.
+    record file-snapshot { size: u64, content-type: string, etag: string, version: string }
     /// A handle owns a single HTTP body. Dropping it cancels further transfer.
     resource reader {
+        /// Capacity readers have no file metadata.
+        snapshot: func() -> option<file-snapshot>;
         next: async func() -> result<option<list<u8>>,reply>;
     }
+    /// Move an unread file to this request's HTTP response. The P3 handler
+    /// returns an empty body and the internal x-cell-stream: file marker.
+    /// A missing, foreign, previously read or non-file handle is invalid.
+    forward-file: func(source: reader) -> result<_,reply>;
     /// Only finish marks end of input. Dropping without finish cancels publication.
     resource writer {
         send: async func(chunk: list<u8>) -> result<_,reply>;

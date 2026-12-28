@@ -180,18 +180,20 @@ Use `["vendor.code"]` for the literal key containing a dot and `["customer","id"
 Assume `branding/logo.svg` is at version `v10`. The version numbers below are labels for this example. Real versions are opaque.
 
 ```rust
-use cell_sdk::resources;
-use serde_json::Value;
+use cell_sdk::resources::{self, UploadOptions, UploadReceipt, UploadTicket};
 
-async fn start(upload_id: &str, version: &str) -> resources::Result<Value> {
-    resources::files().create_upload("branding/logo.svg", upload_id, Some(version)).await
+async fn start(upload_id: &str, version: &str, size: u64) -> resources::Result<UploadTicket> {
+    let mut options = UploadOptions::new(size);
+    options.if_version = Some(version);
+    resources::files().create_upload("branding/logo.svg", upload_id, options).await
 }
 
-// Call only after the authorized client has PUT the bytes at the private URL.
-async fn complete(upload_id: &str) -> resources::Result<Value> {
-    resources::files().complete_upload(upload_id).await
+async fn complete(upload_id: &str) -> resources::Result<UploadReceipt> {
+    resources::files().complete_upload(upload_id, Some("branding/logo.svg")).await
 }
 ```
+
+Match `UploadTicket::Ready` for a temporary upload address and Unix `expires_at`. PUT exactly the specified bytes, including zero for an empty file. Call `complete_upload` after the PUT succeeds. If you receive `UploadTicket::Published`, use `result` and skip the PUT. In Rust, `UploadReceipt` contains `upload_id` and `file`. In JSON the fields of `file` appear at the top level. Use `status(upload_id)` to inspect `uploading`, `published`, `aborted` or `expired`. A published status includes `result`. To cancel an unfinished transfer, use `abort_upload(upload_id, Some(path))`. The PUT expires within 15 minutes. Repeating confirmation within one hour of publication returns the original receipt even after a replacement.
 
 Generate and retain a fresh UUID for `upload_id` before starting. Give the signed URL only to the authorized transfer client. Keep the URL out of logs and agent tool output.
 
@@ -222,6 +224,6 @@ sequenceDiagram
 | Conflict | Report it. If you decide to overwrite, inspect the current state and explicitly start a new operation. |
 | Canceled or expired | Start a new upload only if the user still wants to publish. |
 
-A completed byte transfer, a visible object or a single missing result cannot establish the outcome of publication. The original operation may still be committing. Keep the upload ID until you can verify the outcome. Reuse it only for the original target and intent.
+A completed byte transfer, a visible object or a single missing result cannot establish the outcome of publication. The original operation may still be committing. Keep the upload ID until you can verify the outcome. An aborted upload can be inspected for five minutes. Reuse it only for the original target and intent.
 
 Store the durable ID separately from credentials. Each status or completion request checks the Space and operation ownership. A WIT handle can expire at the end of a request, so use the stable operation ID for recovery across requests. If cancellation wins the race, publication stops. Canceling after publication leaves the result intact. Keep temporary URLs out of logs. Resume interrupted transfers only while the returned capability is valid and the storage service supports resumption at that point.

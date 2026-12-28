@@ -22,7 +22,7 @@ Use stable Space UUIDs for management. The hosting and collaboration routes that
 
 On an API that supports [regional Spaces](cloud.md#cloud-regions), `GET /regions` returns `items` with `id`, `name`, `run_domain` and `accepting_new`. A region can keep serving existing Spaces while creation is paused. Only use regions listed by that endpoint.
 
-Send one `X-Cell-Region` header with the selected ID on Space requests, uploads, invitations, resource transfers and related platform MCP calls. Omission selects `run`. Explicitly selecting an invalid or unavailable region fails. Match the returned Space UUID, `region` and `run_domain` before using a target. Keep the same region on subsequent pages and receipt checks. A name in another region can refer to a different owner. Do not retry a failed write against it.
+Send one `X-Cell-Region` header with the selected ID on Space requests, uploads, invitations, resource transfers and related platform MCP calls. Omission selects `run`. Explicitly selecting an invalid or unavailable region fails. Match the returned Space UUID, `region`, `run_domain` and `run_url_base` before using a target. Keep the same region on subsequent pages and receipt checks. A name in another region can refer to a different owner. Do not retry a failed write against it.
 
 For `/applications/{space}/auth/*`, keep the region through discovery, login, callback, session checks and revocation. Set it explicitly on the management API request. Send business calls to the Space's returned runtime origin. See [application identity](identity.md#application-identity) for the preview SDK settings.
 
@@ -44,11 +44,27 @@ An HTTP request ID identifies one attempt. An operation ID identifies work that 
 - HTTP 202, `pending`, `accepted` or `OPERATION_PENDING` means confirmation is outstanding. Honor `Retry-After` when checking status. Stop after a bounded wait and retain the IDs.
 - `unknown`, `OUTCOME_UNKNOWN` or a disconnected request leaves the outcome unconfirmed. If there is no operation ID, check the target or a unique business key. An unkeyed remote resource write can lose its terminal receipt after 24 hours. A lookup returning 404 cannot prove the write failed.
 
+#### Recover when the first response is lost
+
+Before `space create`, `cell create` or `deploy` sends a write, the CLI saves the key beside the selected profile in `<config-file>.intents/`. It generates a key when omitted. An unwritable directory stops the write. Protect this directory like the profile. It holds the target, a timestamp and non-secret checksums, never the credential or response. Keep records until you have verified the outcome. Remove only records you no longer need for investigation.
+
+On a lost response, find `intent_id` in the CLI error or list local records after restarting. A confirmed response has `receipt.intent_id`. Use the original API, account and region. A saved intent records an attempt, even when the server never received it.
+
+```sh
+cell --region "${REGION:?}" operation --list-intents --json
+# Set INTENT_ID to the original local reference after checking the target and digests.
+cell --region "$REGION" operation --intent "${INTENT_ID:?}" --json
+```
+
+With only the original key, use `cell --region "$REGION" operation --kind effect --idempotency-key "$WRITE_KEY" --json`. Use `space-create` for `POST /spaces`. Use `effect` for Cell creation, deployment or a keyed cloud resource write. The HTTP equivalent is `GET /identity-operations/by-key/{kind}` with exactly one `Idempotency-Key` header. Keep the key out of URLs. Use the same token if the original scope was token-bound. A successful lookup returns only `operation_id`, `phase`, `kind` and `space_id`. It cannot submit work or recover credentials.
+
+After `done` read the resource again. For a deployment compare the Cell, active release or staged history, URLs and both digests with the privately saved intent. On a conflict, a 404 or any mismatch, stop and inspect the original action. A missing record is inconclusive. If a new Cell is live but its one-time credential was lost, get approval to invalidate it and privately run `cell --region "$REGION" secret rotate --space "$SPACE_ID" --cell "$CELL"`. Store the replacement and verify consumers. Do not recreate a Cell or rotate a credential merely to check the outcome.
+
 #### Supply an idempotency key
 
 `POST /spaces`, Cell creation, release upload and tracked cloud resource writes accept `Idempotency-Key`. Choose a fresh opaque key of 1 to 128 printable, non-whitespace ASCII characters for one intent. Never use a credential as the key. For resource writes the key belongs to one account and region. Keep the credential scope, Space, path, query, body and key together. A changed request with the same key can yield `IDEMPOTENCY_KEY_CONFLICT`.
 
-After authorization, this example increments a **test** counter once. Supply the verified region, Space UUID and a new operation key. Local calls omit `--cloud` and do not accept the flag. Read-only queries, plans, status lookups, signed reads, stream transfers and intermediate transaction steps do not accept an explicit key. For a schema change or file transfer, retain the original submission or upload ID as well.
+A nonempty `batch/execute` or `transaction/atomic` containing only supported reads uses normal data permissions without a write receipt. Keep the original key for any mixed batch that includes a write. After authorization, this example increments a **test** counter once. Supply the verified region, Space UUID and a new operation key. Local calls omit `--cloud` and do not accept the flag. Read-only queries, plans, status lookups, stream transfers and intermediate transaction steps do not accept an explicit key. For a schema change or file transfer, retain the original submission or upload ID as well.
 
 ```sh
 printf '%s' '{"key":"demo/views","delta":1}' |
@@ -59,6 +75,18 @@ printf '%s' '{"key":"demo/views","delta":1}' |
 Check the receipt and read the counter before taking another action. Repeating an admitted resource write can return `OPERATION_PENDING` or HTTP 409 `OPERATION_CLOSED` with the original phase. A replay of some creation or deployment operations returns the saved result with `Idempotency-Replayed: true`. Do not assume a replay returns the original bytes or credential. Never switch region or generate a new key to bypass an uncertain result.
 
 Scoped API tokens remain available with `token:manage`. List them with `GET /tokens`, create one with `POST /tokens` (201) and revoke it with `DELETE /tokens/{token_id}`. Save the credential at issuance. Issuance replay returns 409 `TOKEN_ALREADY_ISSUED`. Revoke a lost credential before requesting another. Replaying Cell creation also omits the original secret.
+
+#### Deploy and switch a release over HTTP
+
+Send `X-Cell-Region` and use the reviewed Space UUID in `/spaces/{space}/cells/{cell}`. Inspect the Cell with GET. The release list under `/releases` includes immutable release IDs and sequences.
+
+| Request under the Cell path | Required conditions |
+| --- | --- |
+| `POST /releases` with `Content-Type: application/gzip` | Send the output of `cell pack`. Omitting all target parameters requires an unused name. Publication creates a private Cell. An update requires the query parameters `cell_id`, `expected_version` and `expected_auth_mode`, including for a pre-created Cell. Use `activate=false` to stage either kind. |
+| `POST /activate` or `POST /rollback` | Send a JSON object with `cell_id`, `expected_version`, `expected_release_id` and `version_seq`. Verify the release belongs to this Cell. |
+| `DELETE` on the Cell path | Pass `cell_id` and `expected_version` as query parameters. This takes the Cell offline and retains history. |
+
+The expected version is the reviewed `cell.config_version`, distinct from the immutable release sequence. Check `CELL_ALREADY_EXISTS` and `VERSION_CONFLICT` before considering a new change. A successful upload returns `cell`, `release`, `activated`, `public_url` and `mcp_url`. Match the Space, Cell, access mode, both digests and activation choice. When activated, both the release ID and sequence must match the active ones. Verify the live behavior separately.
 
 #### Manage scoped application data
 
@@ -96,7 +124,7 @@ All page indexes start at zero. Keep the same identity, region, filters and orde
 | Management GET lists such as Spaces and Cells | Query parameters `page_index`, `page_size` (1–100, default 20) and endpoint-specific `order_by`, e.g. `name.asc`. In platform MCP, supply sort clauses as an array. | `Paged<T>` returns `items`, `page_index`, `page_size`, `total_items` and `total_pages`. Stop when `page_index + 1 >= total_pages`. |
 | Application Workspaces, members and invite history | POST the list action with top-level `page_index`, `page_size` (1–100, default 20) and `order_by` as an array. | The response includes exact totals. Use the supported [Workspace sort fields](identity.md#application-workspaces). |
 | Tables `query` and Documents `list` | JSON body `pos` with `page_index`, `page_size` (1–1000, default 50) and `order_by` as an array. | Default requests include exact totals. For top-level `no_total: true` or SDK `browse` follow `has_more`, without totals. Checkout's HTTP endpoints choose this lighter mode by default. |
-| Standard KV, capacity KV and Files | POST `prefix` and `page_size`. Pass `next` unchanged as `after` on the next request. | Stop when `next` is absent or null. A capacity page can contain no live values while a continuation remains. |
+| Standard KV, capacity KV and Files | POST `prefix` and `page_size`. For Files, `list_dir(prefix, after, page_size)` uses `delimiter: "/"`. Directory entries are grouped before paging and have `{"prefix":"photos/"}`. Other entries are file metadata. Keep scope, prefix and delimiter fixed. Pass `next` unchanged as `after` on the next request. | Stop when `next` is absent or null. A capacity page can contain no live values while a continuation remains. |
 | Runtime and business logs | Set `limit` (1–500) and a time range. | Pass `next_cursor` unchanged as `cursor` with the same filters. Stop when no continuation remains. |
 
 For a counted query, send `{"name":"inventory","pos":{"page_index":0,"page_size":20,"order_by":["sku.asc"]}}` to `tables/query`. To browse the same order, add `"no_total":true` alongside `pos`. Follow [the runnable queries](data-models.md#tables-query-example).
@@ -152,6 +180,25 @@ HTTP 400 with RPC `-32020` identifies missing or mismatched metadata headers. Co
 | Create a Space | `space_create` requires authorization to allocate a name in this region. The response contains Space metadata. |
 | Configure an existing Cell | `cell_update_settings` requires the current integer `config_version` as `expected_version`. Confirm any exposure or status change first. |
 | Write an ordinary variable | `env_set` requires `is_secret: false` and an expected version. Use numeric 0 to create, or the exact version string to replace. Changing the kind is unavailable through MCP. |
-| Delete or roll back | `env_delete`, `cell_delete` and `cell_rollback` require explicit authorization for the target plus `confirm: true`. Verify the current version or release first. |
+| Delete or roll back | After explicit authorization, pass `confirm: true`. For `env_delete` include the exact entry version as `expected_version`. For `cell_delete` and `cell_rollback` include `cell_id` and the reviewed `expected_version`. Rollback also requires `expected_release_id` and `version_seq`. |
+
+Each entry in `tools/list` includes an `inputSchema` and an `outputSchema`. The latter applies to `result.structuredContent`. A write requires `isError: false`, a successful delegated status, a nonempty operation ID, `phase: "done"` and a matching business result. A shape check cannot confirm the caller's intent. In particular, verify the selected scope, key, classification and new version after `env_set`. Keep values private.
+
+For example, this result reports a pending management write. Keep the original ID and request ID. Do not repeat the write.
+
+```json
+{
+  "isError": true,
+  "structuredContent": {
+    "status": 202,
+    "request_id": "attempt-1",
+    "operation_id": "e20d6921-2c40-4974-b48b-5017dbfa1445",
+    "phase": "pending",
+    "body": {"name": "OPERATION_PENDING", "message": "Check the original operation.", "data": null}
+  }
+}
+```
+
+For a read-only follow-up, change `Mcp-Name` and `params.name` to `operation_get` and pass `{"operation_id":"e20d6921-2c40-4974-b48b-5017dbfa1445"}` in `params.arguments`. Keep the protocol metadata, account and region. Even with `isError: false` and `status: 200`, check `body.operation_id` and `body.phase`. If the phase remains pending, wait within a fixed budget and retain the reference. For a lost first response, use the original key if supplied or inspect the intended target privately.
 
 Use the console or a trusted CLI terminal for Cell creation, secret input, credential rotation or invitation links. Use `cell env set --value-stdin` with private stdin for secrets. Keep one-time credentials out of model inputs and tool results. Deploy artifacts with the CLI or the release upload API.

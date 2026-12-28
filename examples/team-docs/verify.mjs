@@ -27,7 +27,7 @@ function localClient(session, target = space) {
   return {
     auth, workspaces: workspaceClient(auth),
     request: (name, path, { method, data, workspace }) =>
-      send(`${gateway}/${target}/${name}${path}`, method, data, workspace),
+      send(`${gateway}/${target}/${name}${path}`, method, data, workspace).then(body => ({ status: 200, body })),
   }
 }
 

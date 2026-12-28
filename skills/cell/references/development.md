@@ -4,7 +4,7 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](storage.md#managed-resources).
 
-This guide targets the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.19.0`. Use the matching CLI, SDK and skill. For a source checkout, use a matching local binary and [local SDK path](setup.md#standalone-project). For a published kit, verify the archive before installation.
+This guide targets the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.20.0`. Use the matching CLI, SDK and skill. For a source checkout, use a matching local binary and [local SDK path](setup.md#standalone-project). For a published kit, verify the archive before installation.
 
 | Task | Start here |
 | --- | --- |
@@ -94,10 +94,10 @@ Check that both calls return `business_status` 200. In the HTTP response, look a
 Try changing the greeting in `src/lib.rs`. Once `cell dev` reloads, call the service again to see your change. Stop it with Ctrl-C in the first terminal, then package the project and keep the resulting archive.
 
 ```sh
-cell pack --output my-cell.tar.gz
+cell pack --output my-cell.tar.gz --json > my-cell.pack.json
 ```
 
-You now have a working local Cell. Next, [deploy the greeting service](#first-cloud), [try local storage](checkout.md#resources-live), or [add user sign-in](identity.md#application-identity).
+Keep `my-cell.tar.gz` and `my-cell.pack.json` together. The receipt contains the Wasm and description digests. You now have a working local Cell. Next, [deploy the greeting service](#first-cloud), [try local storage](checkout.md#resources-live), or [add user sign-in](identity.md#application-identity).
 
 #### Add your own endpoint
 
@@ -126,69 +126,123 @@ cell login && cell me && cell regions && cell space list
 
 `cell login` tries to open your browser and prints a one-time link to stderr. To open the link manually, paste it directly into your browser's address bar. If the link expires or the command times out, run `cell login` again and use the new link. Your package is still valid. Keep authorization links and receipts out of chat, shell history, and logs.
 
-**Choose a Space.** Review your plan, quotas, and available Spaces. Pick one where you're an Owner or Editor, or create one within your quota. Choose a name that is available in the target [region](cloud.md#cloud-regions). Use lowercase letters and digits, with optional hyphens between them. Get approval before making a purchase or upgrading a plan.
+**Choose a Space.** Check your account, region and quota. Use a Space where you are an Owner or Editor. Stop if the CLI version differs from this guide. Get approval before making a purchase or upgrading a plan. For this private example, use the default `run` region and verify the Space UUID and runtime origin in the console.
 
-The next commands use a POSIX shell and `jq`. Create a private directory outside the project, note its path for future tests, then enter the Space name in the same terminal. In PowerShell, use `$SPACE = Read-Host 'Space name'`, set `$RECEIPTS` to a new private directory, and parse receipts with `ConvertFrom-Json`.
+Run the POSIX shell examples below in a private terminal with `jq`, `curl` and `openssl`. Keep the receipt directory outside your checkout. Use a new directory for each independent release. The access credential belongs only in this trusted channel.
 
 ```sh
 set +x
-jq --version
+umask 077
+REGION=run
 RECEIPTS=$(mktemp -d "$HOME/.cell-first.XXXXXXXX") && printf '%s\n' "$RECEIPTS"
 printf 'Space name: '
 read -r SPACE
 ```
 
-Check that `jq` works and that the private directory exists. Run the next command only when creating a Space. `set -C` protects existing receipts from being overwritten. If the name is taken, choose another and use a new receipt filename for the next attempt.
+If you need a new Space, run this block once. A new key identifies one intent. Keep it for recovery if a response is lost. Never rerun the block to resolve an uncertain outcome.
 
 ```sh
 (
-  umask 077
-  set -C
-  cell space create "${SPACE:?}" --json > "${RECEIPTS:?}/creation.json"
+  set -euC
+  openssl rand -hex 16 > "${RECEIPTS:?}/space.key"
+  cell --region "${REGION:?}" space create "${SPACE:?}" \
+    --idempotency-key "$(cat "$RECEIPTS/space.key")" --json > "$RECEIPTS/creation.json"
+  cell receipt "$RECEIPTS/creation.json"
 )
 ```
 
-**Check the target and deploy.** Resolve the name once and use the verified Space UUID for the rest of the operation. Compare the UUID and runtime address with the Space you chose in the console. If you switch terminals, restore `PATH`, `SPACE`, and `RECEIPTS`, return to the artifact directory, and repeat this check in the original region.
+**Review the target.** Use a lowercase DNS-safe name. Copy the UUID and HTTPS runtime origin from the selected Space. For example the origin for `alpha` in `run` is `https://alpha.run.cell.cool`. Enter the origin without a trailing slash. Stop on any mismatch.
 
 ```sh
-SPACE_ID=$(cell space get "${SPACE:?}" --json |
-  jq -er --arg name "$SPACE" '.space | select(.name == $name and .status == "active") | .id')
-cell space get "${SPACE_ID:?}"
-cell cell get --space "${SPACE_ID:?}" my-cell --json
-```
-
-For a first deployment, check that your Space has room for another Cell and that `cell cell get` returns `CELL_NOT_FOUND`. If `my-cell` already exists, `deploy` will change its active version. Choose an unused name and update the commands below. Resolve permission or network errors before proceeding. If several people could claim the same name, [create the Cell first](cloud.md#deploy) to reserve it.
-
-```sh
+printf 'Approved Space UUID: '
+read -r SPACE_ID
+printf 'Approved runtime origin: '
+read -r RUN_ORIGIN
 (
-  umask 077
-  set -eC
-  cell deploy --space "${SPACE_ID:?}" --cell my-cell my-cell.tar.gz --json > "${RECEIPTS:?}/deploy.json"
-  jq '{version: .release.version_seq, activated, public_url, mcp_url}' "$RECEIPTS/deploy.json"
-  cell cell get --space "$SPACE_ID" my-cell --json | jq -e '.cell | {active_version_seq, auth_mode, public_url}'
+  set -euC
+  cell --region "${REGION:?}" space current --space "${SPACE_ID:?}" --json > "${RECEIPTS:?}/target.json"
+  jq -es --arg id "$SPACE_ID" --arg name "${SPACE:?}" --arg origin "${RUN_ORIGIN:?}" '
+    length == 1 and (.[0] |
+      .id == $id and .name == $name and (.role == "owner" or .role == "editor") and
+      .region == "run" and .run_domain == "run.cell.cool" and .run_url_base == $origin and
+      $origin == ("https://" + $name + ".run.cell.cool"))
+  ' "$RECEIPTS/target.json"
 )
 ```
 
-Check that `activated` is `true` and the active version and base URL match the receipt. The `auth_mode` should be `private`. Confirm that `public_url` points to the intended Space and Cell before sending credentials. This first deployment creates the Cell and returns `access_secret` only once. Keep this receipt and save future deployments to separate files.
-
-**Test private access.** By default, anyone can discover the tools on a private Cell. Calling its handlers over HTTP or MCP without credentials should return a platform 401. The following commands check the anonymous HTTP status and then use the access secret from your first deployment receipt. The subshell clears the temporary environment variable when it exits.
+**Publish the first private release.** This step activates the new service. The server requires an unused name by default. Another developer claiming the name first causes a conflict. An existing or previously reserved Cell requires a [reviewed update](cloud.md#deploy). Keep the package from the local walkthrough and run the following block only after approving this exact target. On an error use [recovery](api-and-mcp.md#operation-receipts).
 
 ```sh
 (
   set +x
-  set -eu
-  BASE=$(jq -er .public_url "${RECEIPTS:?}/deploy.json")
-  curl -q -sS -o /dev/null -w 'Anonymous HTTP %{http_code}\n' "${BASE%/}/hello?name=Cell"
-  CELL_ACCESS_SECRET=$(jq -er .access_secret "$RECEIPTS/deploy.json")
-  export CELL_ACCESS_SECRET
-  cell invoke --url "$BASE" /hello -q name=Cell --expect-status 200 --json
-  cell invoke --url "$BASE" --mcp hello --args '{"query":{"name":"Cell"}}' --expect-status 200 --json
+  set -euC
+  umask 077
+  test "${REGION:?}" = run
+  test "${RUN_ORIGIN:?}" = "https://${SPACE:?}.run.cell.cool"
+  cell --region "$REGION" space current --space "${SPACE_ID:?}" --json > "${RECEIPTS:?}/current.json"
+  jq -es --arg id "$SPACE_ID" --arg origin "$RUN_ORIGIN" --slurpfile target "$RECEIPTS/target.json" '
+    length == 1 and . == $target and (.[0] |
+      .id == $id and (.role == "owner" or .role == "editor") and
+      .region == "run" and .run_url_base == $origin)
+  ' "$RECEIPTS/current.json" >/dev/null
+  openssl rand -hex 16 > "$RECEIPTS/deploy.key"
+  cell deploy --space "$SPACE_ID" --region "$REGION" --cell my-cell my-cell.tar.gz \
+    --idempotency-key "$(cat "$RECEIPTS/deploy.key")" --json > "$RECEIPTS/deploy.json"
+  cell receipt "$RECEIPTS/deploy.json"
+  cell --region "$REGION" cell get --space "$SPACE_ID" my-cell --json > "$RECEIPTS/live.json"
 )
 ```
 
-In PowerShell, run `$receipt = Get-Content -Raw "$RECEIPTS/deploy.json" | ConvertFrom-Json`, `$BASE = $receipt.public_url`, and `$env:CELL_ACCESS_SECRET = $receipt.access_secret`. Run the same two `cell invoke` commands, then clear the secret with `Remove-Item Env:CELL_ACCESS_SECRET`.
+**Verify the live release and private access.** Continue only after a successful deployment. This block compares the package, receipt and live state, then requires an anonymous HTTP 401 before loading the credential. Public tool discovery alone cannot establish private access. A missing credential on replay requires [recovery](api-and-mcp.md#operation-receipts). Keep the destination pinned to the approved origin.
 
-Both authenticated calls should return the same greeting and name you saw locally. `cell logout` revokes the current CLI management session. Calls to the service use the separate `X-Cell-Access-Secret` header, so you can repeat the private calls after signing out. In a new terminal, restore `PATH` and set `RECEIPTS` to the private directory you saved. If an authenticated call still returns 401, check the target URL and that Cell's access secret. See [troubleshooting](troubleshooting.md#troubleshooting) for other errors.
+```sh
+(
+  set +x
+  set -euC
+  test "${REGION:?}" = run
+  test "${RUN_ORIGIN:?}" = "https://${SPACE:?}.run.cell.cool"
+  BASE="$RUN_ORIGIN/my-cell/"
+  jq -es --arg id "${SPACE_ID:?}" --arg base "$BASE" \
+    --slurpfile live "${RECEIPTS:?}/live.json" --slurpfile pack my-cell.pack.json '
+    def digest: type == "string" and test("^[0-9a-f]{64}$");
+    length == 1 and ($live | length) == 1 and ($pack | length) == 1 and (.[0] |
+      .receipt.phase == "done" and .activated == true and .cell.status == "active" and
+      .cell.space_id == $id and .cell.name == "my-cell" and .cell.auth_mode == "private" and
+      .public_url == $base and .mcp_url == ($base + "_cell/mcp") and
+      .cell.public_url == .public_url and .cell.mcp_url == .mcp_url and
+      (.cell.id | type == "string" and length > 0) and (.release.id | type == "string" and length > 0) and
+      .release.cell_id == .cell.id and .release.version_seq == 1 and .release.status == "published" and
+      .cell.active_release_id == .release.id and .cell.active_version_seq == .release.version_seq and
+      .cell.id == $live[0].cell.id and $live[0].cell.space_id == $id and
+      $live[0].cell.name == "my-cell" and $live[0].cell.public_url == $base and
+      $live[0].cell.mcp_url == .mcp_url and $live[0].cell.auth_mode == "private" and
+      $live[0].cell.status == "active" and .cell.config_version == $live[0].cell.config_version and
+      .release.id == $live[0].cell.active_release_id and .release.id == $live[0].active_release.id and
+      .release.cell_id == $live[0].active_release.cell_id and
+      .release.version_seq == $live[0].cell.active_version_seq and
+      $pack[0].cell == "my-cell" and (.release.wasm_sha256 | digest) and
+      (.release.description_sha256 | digest) and
+      .release.wasm_sha256 == $pack[0].wasm_sha256 and
+      .release.description_sha256 == $pack[0].description_sha256 and
+      .release.wasm_sha256 == $live[0].active_release.wasm_sha256 and
+      .release.description_sha256 == $live[0].active_release.description_sha256)
+  ' "$RECEIPTS/deploy.json" >/dev/null
+  status=$(curl -q -sS --max-time 15 -o /dev/null -w '%{http_code}' "${BASE}hello?name=Cell")
+  test "$status" = 401
+  CELL_ACCESS_SECRET=$(jq -er '.access_secret | strings | select(length > 0)' "$RECEIPTS/deploy.json")
+  test -n "$CELL_ACCESS_SECRET"
+  export CELL_ACCESS_SECRET
+  cell invoke --url "$BASE" /hello -q name=Cell --expect-status 200 --json > "$RECEIPTS/http.json"
+  cell invoke --url "$BASE" --mcp hello --args '{"query":{"name":"Cell"}}' --expect-status 200 --json > "$RECEIPTS/mcp.json"
+  jq -es 'length == 1 and (.[0] | .ok == true and .business_status == 200 and
+    .body.greeting == "hello" and .body.name == "Cell")' "$RECEIPTS/http.json"
+  jq -es 'length == 1 and (.[0] | .ok == true and .business_status == 200 and
+    .mcp.result.isError == false and
+    (.mcp.result.structuredContent.body | .greeting == "hello" and .name == "Cell"))' "$RECEIPTS/mcp.json"
+)
+```
+
+On Windows, use a private directory and `ConvertFrom-Json`. Check `$LASTEXITCODE` immediately after each CLI call and throw on any mismatched field. Check HTTP 401 with `curl.exe` before loading the credential. Clear `Env:CELL_ACCESS_SECRET` in `finally`. In either shell, `cell logout` revokes the management session. A Cell access secret has a separate lifecycle.
 
 ### Install the development skill for a coding agent
 

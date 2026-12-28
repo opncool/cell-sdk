@@ -1,1 +1,1 @@
-{"shared_safe":true,"name":"checkout","auth":"private"}
+{"shared_safe":true,"name":"checkout","auth":"private","limits":{"max_stream_bytes":16777216}}

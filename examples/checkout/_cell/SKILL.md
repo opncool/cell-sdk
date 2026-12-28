@@ -1,6 +1,6 @@
 ---
 name: checkout-cell
-description: Inspect checkout settings and exercise Space-scoped storage in a test deployment.
+description: Inspect checkout settings and exercise shared storage or private application files in a test deployment.
 ---
 
 # Checkout
@@ -22,3 +22,9 @@ Use an isolated test Space with permission to change its sample data. For failur
 - `POST /drafts` creates a draft. Pass its `id` and its version as `if_version` to `POST /drafts/edit`. An outdated version fails without overwriting anyone's edit.
 - Send JSON to POST /receipts. Include if_version to replace a known version. A missing response leaves the outcome unknown. Do not retry automatically.
 - `POST /tasks/plan` initializes a sample task and proposes a fixed change. When planned, review the changes and save `submission_id` and `expected_version`. Only on approval send both to `POST /tasks/apply`. Use `POST /tasks/status` with the saved ID to check completion. A ready plan needs no further apply.
+
+## Private file transfers
+
+Use an authenticated application client for `POST /files` and `GET /files/{name}`. Both are HTTP-only. A Cell access secret grants access to the example, and the application session selects the file owner. Use the [OpenAPI document](openapi.json) for request fields and response types.
+
+Keep signed upload URLs in the transfer client. Never include them in tool arguments, responses, logs or reports. The client sends only raw bytes to the upload URL. Keep the upload UUID to check `status` after a lost response. A published result identifies the original version. Pass it as `if_version` to download only that version.

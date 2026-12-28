@@ -102,7 +102,20 @@ Review the account ID and consequences, then confirm in the console or run `cell
 
 For a first deployment, private storage of receipts and a live test, see [Your first Cell](development.md#first-cell). Before updating a service, run `cell cell get --space "$SPACE" my-cell` with your Cell name and verify the target, access mode and active version.
 
-`cell deploy` streams the `.tar.gz` produced by `cell pack`, creates an immutable release and activates it by default. The result includes the version, service URL and MCP endpoint. Use `--no-activate` to upload and validate without switching traffic, `--idempotency-key` to identify retries of the same deployment, and `--source-meta` for JSON metadata free of secrets.
+`cell deploy` checks the Wasm and description digests against the exact package it uploads. It creates an immutable release and activates it by default. Omitting the update flags requires an unused name and creates a private Cell. A pre-created Cell counts as an update. A soft-deleted name requires explicit `cell cell create` before an update can use the restored history.
+
+For an update, review `cell cell get --space "$SPACE_ID" my-cell --json` in your private terminal. Set `CELL_ID` and `CONFIG_VERSION` to the approved `cell.id` and `cell.config_version`. Check `cell.auth_mode` and the active release. A changed target, policy or version stops the write. Repeat the review before making a new decision.
+
+```sh
+# An approved update of an existing private Cell, staged without switching traffic.
+cell --region "${REGION:?}" deploy --space "${SPACE_ID:?}" --cell my-cell my-cell.tar.gz \
+  --no-activate --cell-id "${CELL_ID:?}" --expected-version "${CONFIG_VERSION:?}" \
+  --expected-auth-mode private
+```
+
+To activate or roll back, also verify `release.id` and `release.version_seq` from `cell releases list`. Supply `--release-id`, `--version`, `--cell-id` and `--expected-version`. For `cell cell delete`, supply the reviewed `--cell-id` and `--expected-version`. These checks also apply to API and MCP clients.
+
+The result includes the version, service URL and MCP endpoint. Use `--no-activate` to upload and validate without switching traffic, `--idempotency-key` to identify retries of the same deployment, and `--source-meta` for JSON metadata free of secrets.
 
 Deployments are independent of managed settings. Add or rotate a Variable or Secret after deployment and verify it with a real request after the snapshot refresh. The handler validates missing or empty inputs. No new build or deployment is required.
 
@@ -117,7 +130,7 @@ To reserve a name or set secrets before deployment, create the Cell before the [
 printf '%s' "$API_KEY" | cell env set --space "$SPACE" --cell my-cell API_KEY --value-stdin
 ```
 
-Supply `API_KEY` through your process's secret source. Omit `--cell` for a shared Space setting. A Cell-specific value takes precedence. `env list` hides secret values. Use `--public` for a regular setting and `--change-kind` with a replacement value to change the classification. For an explicit version check, pass the observed version unchanged with `--expected-version`. Use zero only for creation. When omitted, the CLI reads the current version before writing.
+Supply `API_KEY` through your process's secret source. Omit `--cell` for a shared Space setting. A Cell-specific value takes precedence. `env list` hides secret values. Use `--public` for a regular setting and `--change-kind` with a replacement value to change the classification. For an explicit version check, pass the observed version unchanged with `--expected-version`. Use zero only for creation. When omitted, the CLI reads the current version before writing. A confirmed replacement returns a fresh version and the stored classification. Deletion returns the removed version.
 
 <a id="cloud-commands"></a>
 
@@ -131,7 +144,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.19.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.20.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"
@@ -147,6 +160,9 @@ cell space domain unbind --binding-id "$BINDING_ID" --space "$SPACE_ID"
 | Command after `cell` | Purpose |
 | --- | --- |
 | `login/logout/status/me` | Authorize the CLI, end its session or check your identity |
+| `receipt FILE` | Print [selected receipt fields](cli.md#cli-json) offline, with no session or network access |
+| `operation --list-intents` / `operation --intent <UUID>` | Find a local record and look up the original management operation after a lost response |
+| `operation --idempotency-key <KEY> --kind space-create` or `--kind effect` | Look up the original key in its [management namespace](api-and-mcp.md#operation-receipts) |
 | `operation <UUID>` | Check the original operation with a valid session for the same account, including unconfirmed remote revocation during logout |
 | `sessions list/revoke` / `account get/close` | Manage your sessions and account |
 | `member list/update/remove/leave` / `invite create/list/revoke/preview/accept` | Manage Space membership and invitations |
@@ -162,9 +178,10 @@ cell space domain unbind --binding-id "$BINDING_ID" --space "$SPACE_ID"
 | `logs` | Query runtime logs by time, `request_id` and cursor when logging is available |
 
 ```sh
-cell releases list --space alpha --cell hello
+cell releases list --space "${SPACE_ID:?}" --cell hello
 # Only after authorization to reactivate this exact release
-cell rollback --space alpha --cell hello --version 1
+cell rollback --space "${SPACE_ID:?}" --cell hello --version 1 \
+  --cell-id "${CELL_ID:?}" --expected-version "${CONFIG_VERSION:?}" --release-id "${RELEASE_ID:?}"
 cell --json space list --page-index 0 --page-size 20 --order-by name.asc
 ```
 

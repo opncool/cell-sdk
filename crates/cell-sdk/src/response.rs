@@ -16,6 +16,8 @@ pub struct Response {
 #[cfg_attr(feature = "p2", derive(Clone))]
 pub(crate) enum Body {
     Buffered(Vec<u8>),
+    #[cfg(all(feature = "p3", feature = "json"))]
+    File(crate::resources::Reader),
     #[cfg(feature = "p3")]
     Forwarded {
         #[cfg(target_arch = "wasm32")]
@@ -72,6 +74,12 @@ impl Response {
     }
 
     pub fn with_body(mut self, body: impl Into<Vec<u8>>) -> Self {
+        #[cfg(all(feature = "p3", feature = "json"))]
+        if matches!(self.body, Body::File(_)) {
+            for key in ["content-length", "etag", "x-file-version"] {
+                self.headers.remove(key);
+            }
+        }
         self.body = Body::Buffered(body.into());
         self
     }
@@ -90,12 +98,14 @@ impl Response {
             Body::Buffered(bytes) => bytes,
             #[cfg(feature = "p3")]
             Body::Forwarded { .. } => &[],
+            #[cfg(all(feature = "p3", feature = "json"))]
+            Body::File(_) => &[],
         }
     }
 
     #[cfg(feature = "p3")]
     pub fn is_streaming(&self) -> bool {
-        matches!(self.body, Body::Forwarded { .. })
+        !matches!(self.body, Body::Buffered(_))
     }
 }
 

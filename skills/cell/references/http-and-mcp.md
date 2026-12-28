@@ -57,7 +57,9 @@ The default is `false`. When set to `true`, all new requests to the two reserved
 
 Write `_cell/openapi.json` as OpenAPI 3.1.2 JSON. Set `"servers": [{"url":".."}]` at the top level so clients resolve the service root relative to `/_cell/openapi.json`. Validation rejects a missing `servers` entry because clients could otherwise use the domain root. The adapter reports unsupported server URLs and operation-level overrides that cannot resolve to this Cell. Use JSON Pointers within the same file (`#/...`). Validation and runtime resolution never fetch external references.
 
-Give each operation a nonempty `operationId` unique within the Cell. This becomes the MCP tool name. Document accepted parameters, defaults, empty values, enums, units, normalization, responses, and errors. Describe dynamic behavior explicitly. For instance, if the handler accepts `limit=51` and lowers it to 50, setting `maximum: 50` would incorrectly reject a valid input.
+Give each operation a nonempty `operationId` unique within the Cell. It becomes the MCP tool name by default. Set `"x-cell-mcp": false` on an individual OpenAPI operation to keep it HTTP-only. Use a JSON boolean. The operation stays documented and routable over HTTP. The runtime omits it from discovery and rejects direct tool calls or calls through an overlapping parameterized route. Keep binary transfers, signed URLs and credential delivery out of tool results. Enforce authorization inside the HTTP handler as well.
+
+Document accepted parameters, defaults, empty values, enums, units, normalization, responses, and errors. Describe dynamic behavior explicitly. For instance, if the handler accepts `limit=51` and lowers it to 50, setting `maximum: 50` would incorrectly reject a valid input.
 
 The adapter derives the tool definition and request mapping from the same OpenAPI file. It groups arguments by source to avoid collisions.
 

@@ -37,6 +37,9 @@
 //!
 //! # WASI 0.2 (`p2`) Target
 //!
+//! Managed resource handles and native file forwarding require P3 with
+//! the `json` feature. P2 handlers return buffered responses.
+//!
 //! Synchronous cells targeting `wasi:http/proxy@0.2` can opt into `p2` via
 //! `default-features = false, features = ["json", "p2"]` when this standard target is required.
 //!

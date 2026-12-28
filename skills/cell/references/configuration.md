@@ -117,6 +117,11 @@ The Space Owner's plan applies even when an Editor deploys the Cell. The followi
 | Default request or buffered response size | 4 MiB | 8 MiB |
 | Maximum declared `limits.max_body_bytes` | 4 MiB | 16 MiB |
 | Maximum declared `limits.max_stream_bytes` | 32 MiB | 320 MiB |
+| Maximum single file | 4 MiB | 16 MiB |
+| Live file storage per Owner account | 256 MiB | 10 GiB |
+| Live files per Owner account | 1,000 | 50,000 |
+| Monthly file upload bytes per Owner account | 1 GiB | 20 GiB |
+| Monthly file upload attempts per Owner account | 1,000 | 10,000 |
 | Monthly egress per Owner account | 1 GiB | 50 GiB |
 | Concurrent large transfers per Owner account | 1 | 4 |
 | Compute units per UTC minute per Owner account | 768,000,000,000 | 7,680,000,000,000 |
@@ -127,12 +132,15 @@ All Spaces owned by the same account share the monthly egress allowance, large t
 
 An invocation uses one large transfer slot if either its response body or the combined request bodies it sends upstream exceed the plan's default buffered size. For a streamed response, Cell checks `Content-Length` when known and the effective stream limit otherwise. On Pro, an 8 MiB stream of known length uses no slot by itself. An unknown-length stream with a 16 MiB limit uses one.
 
-Cell counts application response bodies and the request bodies your Cell sends upstream. Bytes already transferred count even if the request fails or the caller disconnects. Each request counts toward the UTC calendar month in which Cell admitted it. Cell reserves capacity before transfer and releases unused bytes when it settles the request. If the runtime loses contact before reporting the result, the reservation counts in full.
+Cell counts application response bodies, request bodies your Cell sends upstream and management downloads of Files and capacity KV. A preview uses the same egress allowance as a download. A management download reserves the exact size from the same read and uses no invocation or guest CPU allowance. Bytes already transferred count even if the request fails or the caller disconnects. Each request counts toward the UTC calendar month in which Cell admitted it. Cell reserves capacity before transfer and releases unused bytes when it settles the request. If the runtime loses contact before reporting the result, the reservation counts in full.
 
 Cell adds the compute units used by an invocation to the CPU budget counter for the UTC minute in which it settles. Once the counter reaches the budget, Cell rejects new invocations for that Owner until the next UTC minute. Each invocation still has its own `limits.cpu_ms` budget.
 
 Run `cell me` to check the signed-in account's usage across the Spaces it owns. For exact values, use `cell me --json`.
 
 - The `usage.egress_bytes` total for `usage.month_utc` already includes `usage.reserved_bytes`. Compare that total with `quotas.monthly_egress_bytes`. The monthly breakdown includes `response_bytes`, `outbound_bytes` and `requests`. Small requests share a prepaid allowance for up to two seconds. Their totals appear after the window closes and its last request finishes. A temporary outage can delay settlement.
+- Compare `usage.file_storage_bytes` and `usage.file_count` with `quotas.max_file_storage_bytes` and `quotas.max_file_count`. Check `usage.file_upload_bytes` and `usage.file_uploads` against `quotas.monthly_file_upload_bytes` and `quotas.monthly_file_uploads`. Check `quotas.max_file_bytes` before starting an upload. It can be lower than the maximum in this table. A handler serving files must also declare a sufficient `limits.max_stream_bytes`.
+- All regions and data scopes share the Owner's allowance. File totals reflect recent storage reports. Unused reservations can temporarily reduce available space while uploads finish or other Spaces return their allowance. Replacing a file counts its new size once toward live storage. Deleting a file frees space after reconciliation. A recoverable Space retains its files.
+- An accepted direct upload counts its declared bytes once, even if canceled or never published. A stream counts its declared length or reserves up to the available single-file limit. Confirmed completion returns unused bytes. Interrupted transfers can consume the reservation. Upload counts and bytes reset at the start of each UTC calendar month. Deleting files does not refund uploads or egress.
 - The monthly compute total covers invocations admitted that month. The CPU rate limit uses only the current minute's settlements.
 - Compare `usage.active_large_transfers` with `quotas.max_large_transfers`. Transfers still active at the start of a new month keep their slots.

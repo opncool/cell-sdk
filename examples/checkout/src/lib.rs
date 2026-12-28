@@ -1,4 +1,5 @@
 //! Run with cell dev. There are no platform or environment selectors in this component.
+mod files;
 mod recipes;
 mod tables;
 
@@ -149,12 +150,24 @@ async fn handle(req: Request) -> Response {
             "request_id":req.request_id()}),
         )
     };
-    if req.method().as_str() != if req.path() == "/" { "GET" } else { "POST" } {
+    let download = req.path().starts_with("/files/");
+    if req.method().as_str()
+        != if req.path() == "/" || download {
+            "GET"
+        } else {
+            "POST"
+        }
+    {
         return failure(
             405,
             "METHOD_NOT_ALLOWED",
-            "Use GET for settings and POST for exercises.",
+            "Use GET for settings and file downloads, POST for other requests.",
         );
+    }
+    if req.path() == "/files" || download {
+        return files::handle(&req)
+            .await
+            .unwrap_or_else(|error| resource_error(&req, error));
     }
     let input = if req.body().is_empty() {
         json!({})
@@ -184,21 +197,60 @@ async fn handle(req: Request) -> Response {
     };
     match result {
         Ok(value) => Response::json(200, &value),
-        Err(error) => {
-            let message = match error.name.as_str() {
-                "INVALID_REQUEST" => "Check the request fields against the operation schema.",
-                "VERSION_CONFLICT" => "Read the current version before editing again.",
-                "CONDITION_FAILED" => "The stock condition failed. No order was placed.",
-                "CONFLICT" => "Check the order number before retrying.",
-                _ => "Check the resource state and request ID before retrying.",
-            };
-            Response::json(
-                if error.status == 0 { 502 } else { error.status },
-                &json!({"name":error.name,"message":message,"data":null,
+        Err(error) => resource_error(&req, error),
+    }
+}
+
+fn resource_error(req: &Request, error: resources::Error) -> Response {
+    let message = match error.name.as_str() {
+        "USER_REQUIRED" => "Sign in before accessing files.",
+        "FILE_TOO_LARGE" => "Use a smaller file within the effective upload limit.",
+        "FILE_QUOTA_EXCEEDED" => "The file allowance has been reached.",
+        "FILE_BUDGET_CHANGED" | "FILE_USAGE_UNAVAILABLE" => {
+            "Check the original upload before trying again."
+        }
+        "INVALID_REQUEST" => "Check the request fields against the operation schema.",
+        "VERSION_CONFLICT" => "Read the current version before editing again.",
+        "CONDITION_FAILED" => "The stock condition failed. No order was placed.",
+        "CONFLICT" if req.path() == "/files" => "Check the original upload state before retrying.",
+        "CONFLICT" => "Check the order number before retrying.",
+        _ => "Check the resource state and request ID before retrying.",
+    };
+    // Only pass structured recovery fields. A storage error may contain
+    // internal path or diagnostic information unrelated to this caller.
+    let mut data = Value::Null;
+    if req.path() == "/files" || req.path().starts_with("/files/") {
+        if error.name == "VERSION_CONFLICT" {
+            data = json!({"current_version":error.data["current_version"]});
+        } else if error.name == "FILE_TOO_LARGE"
+            && let Some(limit) = error.data["max_file_bytes"].as_u64()
+        {
+            data = json!({"max_file_bytes":limit});
+        } else if error.name == "FILE_QUOTA_EXCEEDED"
+            && let Some(
+                quota @ ("monthly_file_uploads"
+                | "monthly_file_upload_bytes"
+                | "max_file_count"
+                | "max_file_storage_bytes"),
+            ) = error.data["quota"].as_str()
+        {
+            data = json!({"quota":quota});
+        }
+    }
+    let retry = error.data["retry_after_secs"].as_u64();
+    if let Some(seconds) = retry {
+        data["retry_after_secs"] = json!(seconds);
+    }
+    let response=Response::json(
+        if error.status == 0 { 502 } else { error.status },
+        &json!({"name":error.name,"message":message,"data":data,
                     "request_id":req.request_id(),
                     "storage_request_id":(!error.request_id.is_empty()).then_some(error.request_id)}),
-            )
-        }
+    ).with_header("cache-control","no-store");
+    if let Some(seconds) = retry {
+        response.with_header("retry-after", seconds.to_string())
+    } else {
+        response
     }
 }
 cell_sdk::export!(handle);

@@ -6,7 +6,7 @@
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.19.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](checkout.md#resources-live). The kit checks each Rust block against this SDK. Run the sample project to verify host operations.
+`v0.20.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](checkout.md#resources-live). The kit checks each Rust block against this SDK. Run the sample project to verify host operations.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
@@ -65,7 +65,7 @@ The caller sends an application session and chooses a team using `X-Cell-Workspa
 
 Select **Data scope** in **New table** or **New collection**, or set `data_scope` on `open_or_create`. Tables and collections have one immutable scope and share one definition across all accounts or teams. Manage the definition with the console or `cell resource` without a User or Workspace target. Open it by name in the handler and inspect `handle.data_scope()`. Records, business keys, indexes, counts, versions and references follow the definition. References, joins and transactions must stay in the same partition. For raw KV, capacity and file calls, add `"data_scope":"user"` or `"data_scope":"workspace"` to each operation's arguments, including each batch item's `body` and stream options. Guest arguments select only the scope. The host supplies the verified identity. Missing identity fails the operation. A User handle cannot select another account.
 
-Use the same file handle scope for upload creation, completion and cancellation. Keep signed upload and download URLs private. They can remain usable for up to 15 minutes, until `expires_at`, even after account or membership access is revoked. Check permissions again before serving a new URL. A direct upload still needs an authorized completion call before publication. Use server-mediated streaming when every new download must check access.
+Use the same file handle scope to create, inspect, complete and cancel an upload. A signed PUT can stay usable for up to 15 minutes after issue, even if membership changes. Publication checks access again. Authorize each [download or image preview](data-models.md#file-access) at the application endpoint.
 
 For a local test, open `examples/team-docs` and choose four distinct UUIDs for `REALM`, `ALICE`, `NORTH` and `SOUTH`. In one terminal start a test member with access to two teams. In another terminal in the same directory, use the same IDs with `cell invoke`. These flags use a temporary local credential. They require no cloud session.
 

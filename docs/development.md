@@ -2,7 +2,7 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](#managed-resources).
 
-This guide targets the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.19.0`. Use the matching CLI, SDK and skill. For a source checkout, use a matching local binary and [local SDK path](#standalone-project). For a published kit, verify the archive before installation.
+This guide targets the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.20.0`. Use the matching CLI, SDK and skill. For a source checkout, use a matching local binary and [local SDK path](#standalone-project). For a published kit, verify the archive before installation.
 
 | Task | Start here |
 | --- | --- |
@@ -92,10 +92,10 @@ Check that both calls return `business_status` 200. In the HTTP response, look a
 Try changing the greeting in `src/lib.rs`. Once `cell dev` reloads, call the service again to see your change. Stop it with Ctrl-C in the first terminal, then package the project and keep the resulting archive.
 
 ```sh
-cell pack --output my-cell.tar.gz
+cell pack --output my-cell.tar.gz --json > my-cell.pack.json
 ```
 
-You now have a working local Cell. Next, [deploy the greeting service](#first-cloud), [try local storage](#resources-live), or [add user sign-in](#application-identity).
+Keep `my-cell.tar.gz` and `my-cell.pack.json` together. The receipt contains the Wasm and description digests. You now have a working local Cell. Next, [deploy the greeting service](#first-cloud), [try local storage](#resources-live), or [add user sign-in](#application-identity).
 
 #### Add your own endpoint
 
@@ -124,69 +124,123 @@ cell login && cell me && cell regions && cell space list
 
 `cell login` tries to open your browser and prints a one-time link to stderr. To open the link manually, paste it directly into your browser's address bar. If the link expires or the command times out, run `cell login` again and use the new link. Your package is still valid. Keep authorization links and receipts out of chat, shell history, and logs.
 
-**Choose a Space.** Review your plan, quotas, and available Spaces. Pick one where you're an Owner or Editor, or create one within your quota. Choose a name that is available in the target [region](#cloud-regions). Use lowercase letters and digits, with optional hyphens between them. Get approval before making a purchase or upgrading a plan.
+**Choose a Space.** Check your account, region and quota. Use a Space where you are an Owner or Editor. Stop if the CLI version differs from this guide. Get approval before making a purchase or upgrading a plan. For this private example, use the default `run` region and verify the Space UUID and runtime origin in the console.
 
-The next commands use a POSIX shell and `jq`. Create a private directory outside the project, note its path for future tests, then enter the Space name in the same terminal. In PowerShell, use `$SPACE = Read-Host 'Space name'`, set `$RECEIPTS` to a new private directory, and parse receipts with `ConvertFrom-Json`.
+Run the POSIX shell examples below in a private terminal with `jq`, `curl` and `openssl`. Keep the receipt directory outside your checkout. Use a new directory for each independent release. The access credential belongs only in this trusted channel.
 
 ```sh
 set +x
-jq --version
+umask 077
+REGION=run
 RECEIPTS=$(mktemp -d "$HOME/.cell-first.XXXXXXXX") && printf '%s\n' "$RECEIPTS"
 printf 'Space name: '
 read -r SPACE
 ```
 
-Check that `jq` works and that the private directory exists. Run the next command only when creating a Space. `set -C` protects existing receipts from being overwritten. If the name is taken, choose another and use a new receipt filename for the next attempt.
+If you need a new Space, run this block once. A new key identifies one intent. Keep it for recovery if a response is lost. Never rerun the block to resolve an uncertain outcome.
 
 ```sh
 (
-  umask 077
-  set -C
-  cell space create "${SPACE:?}" --json > "${RECEIPTS:?}/creation.json"
+  set -euC
+  openssl rand -hex 16 > "${RECEIPTS:?}/space.key"
+  cell --region "${REGION:?}" space create "${SPACE:?}" \
+    --idempotency-key "$(cat "$RECEIPTS/space.key")" --json > "$RECEIPTS/creation.json"
+  cell receipt "$RECEIPTS/creation.json"
 )
 ```
 
-**Check the target and deploy.** Resolve the name once and use the verified Space UUID for the rest of the operation. Compare the UUID and runtime address with the Space you chose in the console. If you switch terminals, restore `PATH`, `SPACE`, and `RECEIPTS`, return to the artifact directory, and repeat this check in the original region.
+**Review the target.** Use a lowercase DNS-safe name. Copy the UUID and HTTPS runtime origin from the selected Space. For example the origin for `alpha` in `run` is `https://alpha.run.cell.cool`. Enter the origin without a trailing slash. Stop on any mismatch.
 
 ```sh
-SPACE_ID=$(cell space get "${SPACE:?}" --json |
-  jq -er --arg name "$SPACE" '.space | select(.name == $name and .status == "active") | .id')
-cell space get "${SPACE_ID:?}"
-cell cell get --space "${SPACE_ID:?}" my-cell --json
-```
-
-For a first deployment, check that your Space has room for another Cell and that `cell cell get` returns `CELL_NOT_FOUND`. If `my-cell` already exists, `deploy` will change its active version. Choose an unused name and update the commands below. Resolve permission or network errors before proceeding. If several people could claim the same name, [create the Cell first](#deploy) to reserve it.
-
-```sh
+printf 'Approved Space UUID: '
+read -r SPACE_ID
+printf 'Approved runtime origin: '
+read -r RUN_ORIGIN
 (
-  umask 077
-  set -eC
-  cell deploy --space "${SPACE_ID:?}" --cell my-cell my-cell.tar.gz --json > "${RECEIPTS:?}/deploy.json"
-  jq '{version: .release.version_seq, activated, public_url, mcp_url}' "$RECEIPTS/deploy.json"
-  cell cell get --space "$SPACE_ID" my-cell --json | jq -e '.cell | {active_version_seq, auth_mode, public_url}'
+  set -euC
+  cell --region "${REGION:?}" space current --space "${SPACE_ID:?}" --json > "${RECEIPTS:?}/target.json"
+  jq -es --arg id "$SPACE_ID" --arg name "${SPACE:?}" --arg origin "${RUN_ORIGIN:?}" '
+    length == 1 and (.[0] |
+      .id == $id and .name == $name and (.role == "owner" or .role == "editor") and
+      .region == "run" and .run_domain == "run.cell.cool" and .run_url_base == $origin and
+      $origin == ("https://" + $name + ".run.cell.cool"))
+  ' "$RECEIPTS/target.json"
 )
 ```
 
-Check that `activated` is `true` and the active version and base URL match the receipt. The `auth_mode` should be `private`. Confirm that `public_url` points to the intended Space and Cell before sending credentials. This first deployment creates the Cell and returns `access_secret` only once. Keep this receipt and save future deployments to separate files.
-
-**Test private access.** By default, anyone can discover the tools on a private Cell. Calling its handlers over HTTP or MCP without credentials should return a platform 401. The following commands check the anonymous HTTP status and then use the access secret from your first deployment receipt. The subshell clears the temporary environment variable when it exits.
+**Publish the first private release.** This step activates the new service. The server requires an unused name by default. Another developer claiming the name first causes a conflict. An existing or previously reserved Cell requires a [reviewed update](#deploy). Keep the package from the local walkthrough and run the following block only after approving this exact target. On an error use [recovery](#operation-receipts).
 
 ```sh
 (
   set +x
-  set -eu
-  BASE=$(jq -er .public_url "${RECEIPTS:?}/deploy.json")
-  curl -q -sS -o /dev/null -w 'Anonymous HTTP %{http_code}\n' "${BASE%/}/hello?name=Cell"
-  CELL_ACCESS_SECRET=$(jq -er .access_secret "$RECEIPTS/deploy.json")
-  export CELL_ACCESS_SECRET
-  cell invoke --url "$BASE" /hello -q name=Cell --expect-status 200 --json
-  cell invoke --url "$BASE" --mcp hello --args '{"query":{"name":"Cell"}}' --expect-status 200 --json
+  set -euC
+  umask 077
+  test "${REGION:?}" = run
+  test "${RUN_ORIGIN:?}" = "https://${SPACE:?}.run.cell.cool"
+  cell --region "$REGION" space current --space "${SPACE_ID:?}" --json > "${RECEIPTS:?}/current.json"
+  jq -es --arg id "$SPACE_ID" --arg origin "$RUN_ORIGIN" --slurpfile target "$RECEIPTS/target.json" '
+    length == 1 and . == $target and (.[0] |
+      .id == $id and (.role == "owner" or .role == "editor") and
+      .region == "run" and .run_url_base == $origin)
+  ' "$RECEIPTS/current.json" >/dev/null
+  openssl rand -hex 16 > "$RECEIPTS/deploy.key"
+  cell deploy --space "$SPACE_ID" --region "$REGION" --cell my-cell my-cell.tar.gz \
+    --idempotency-key "$(cat "$RECEIPTS/deploy.key")" --json > "$RECEIPTS/deploy.json"
+  cell receipt "$RECEIPTS/deploy.json"
+  cell --region "$REGION" cell get --space "$SPACE_ID" my-cell --json > "$RECEIPTS/live.json"
 )
 ```
 
-In PowerShell, run `$receipt = Get-Content -Raw "$RECEIPTS/deploy.json" | ConvertFrom-Json`, `$BASE = $receipt.public_url`, and `$env:CELL_ACCESS_SECRET = $receipt.access_secret`. Run the same two `cell invoke` commands, then clear the secret with `Remove-Item Env:CELL_ACCESS_SECRET`.
+**Verify the live release and private access.** Continue only after a successful deployment. This block compares the package, receipt and live state, then requires an anonymous HTTP 401 before loading the credential. Public tool discovery alone cannot establish private access. A missing credential on replay requires [recovery](#operation-receipts). Keep the destination pinned to the approved origin.
 
-Both authenticated calls should return the same greeting and name you saw locally. `cell logout` revokes the current CLI management session. Calls to the service use the separate `X-Cell-Access-Secret` header, so you can repeat the private calls after signing out. In a new terminal, restore `PATH` and set `RECEIPTS` to the private directory you saved. If an authenticated call still returns 401, check the target URL and that Cell's access secret. See [troubleshooting](#troubleshooting) for other errors.
+```sh
+(
+  set +x
+  set -euC
+  test "${REGION:?}" = run
+  test "${RUN_ORIGIN:?}" = "https://${SPACE:?}.run.cell.cool"
+  BASE="$RUN_ORIGIN/my-cell/"
+  jq -es --arg id "${SPACE_ID:?}" --arg base "$BASE" \
+    --slurpfile live "${RECEIPTS:?}/live.json" --slurpfile pack my-cell.pack.json '
+    def digest: type == "string" and test("^[0-9a-f]{64}$");
+    length == 1 and ($live | length) == 1 and ($pack | length) == 1 and (.[0] |
+      .receipt.phase == "done" and .activated == true and .cell.status == "active" and
+      .cell.space_id == $id and .cell.name == "my-cell" and .cell.auth_mode == "private" and
+      .public_url == $base and .mcp_url == ($base + "_cell/mcp") and
+      .cell.public_url == .public_url and .cell.mcp_url == .mcp_url and
+      (.cell.id | type == "string" and length > 0) and (.release.id | type == "string" and length > 0) and
+      .release.cell_id == .cell.id and .release.version_seq == 1 and .release.status == "published" and
+      .cell.active_release_id == .release.id and .cell.active_version_seq == .release.version_seq and
+      .cell.id == $live[0].cell.id and $live[0].cell.space_id == $id and
+      $live[0].cell.name == "my-cell" and $live[0].cell.public_url == $base and
+      $live[0].cell.mcp_url == .mcp_url and $live[0].cell.auth_mode == "private" and
+      $live[0].cell.status == "active" and .cell.config_version == $live[0].cell.config_version and
+      .release.id == $live[0].cell.active_release_id and .release.id == $live[0].active_release.id and
+      .release.cell_id == $live[0].active_release.cell_id and
+      .release.version_seq == $live[0].cell.active_version_seq and
+      $pack[0].cell == "my-cell" and (.release.wasm_sha256 | digest) and
+      (.release.description_sha256 | digest) and
+      .release.wasm_sha256 == $pack[0].wasm_sha256 and
+      .release.description_sha256 == $pack[0].description_sha256 and
+      .release.wasm_sha256 == $live[0].active_release.wasm_sha256 and
+      .release.description_sha256 == $live[0].active_release.description_sha256)
+  ' "$RECEIPTS/deploy.json" >/dev/null
+  status=$(curl -q -sS --max-time 15 -o /dev/null -w '%{http_code}' "${BASE}hello?name=Cell")
+  test "$status" = 401
+  CELL_ACCESS_SECRET=$(jq -er '.access_secret | strings | select(length > 0)' "$RECEIPTS/deploy.json")
+  test -n "$CELL_ACCESS_SECRET"
+  export CELL_ACCESS_SECRET
+  cell invoke --url "$BASE" /hello -q name=Cell --expect-status 200 --json > "$RECEIPTS/http.json"
+  cell invoke --url "$BASE" --mcp hello --args '{"query":{"name":"Cell"}}' --expect-status 200 --json > "$RECEIPTS/mcp.json"
+  jq -es 'length == 1 and (.[0] | .ok == true and .business_status == 200 and
+    .body.greeting == "hello" and .body.name == "Cell")' "$RECEIPTS/http.json"
+  jq -es 'length == 1 and (.[0] | .ok == true and .business_status == 200 and
+    .mcp.result.isError == false and
+    (.mcp.result.structuredContent.body | .greeting == "hello" and .name == "Cell"))' "$RECEIPTS/mcp.json"
+)
+```
+
+On Windows, use a private directory and `ConvertFrom-Json`. Check `$LASTEXITCODE` immediately after each CLI call and throw on any mismatched field. Check HTTP 401 with `curl.exe` before loading the credential. Clear `Env:CELL_ACCESS_SECRET` in `finally`. In either shell, `cell logout` revokes the management session. A Cell access secret has a separate lifecycle.
 
 ### Install the development skill for a coding agent
 
@@ -456,7 +510,9 @@ The default is `false`. When set to `true`, all new requests to the two reserved
 
 Write `_cell/openapi.json` as OpenAPI 3.1.2 JSON. Set `"servers": [{"url":".."}]` at the top level so clients resolve the service root relative to `/_cell/openapi.json`. Validation rejects a missing `servers` entry because clients could otherwise use the domain root. The adapter reports unsupported server URLs and operation-level overrides that cannot resolve to this Cell. Use JSON Pointers within the same file (`#/...`). Validation and runtime resolution never fetch external references.
 
-Give each operation a nonempty `operationId` unique within the Cell. This becomes the MCP tool name. Document accepted parameters, defaults, empty values, enums, units, normalization, responses, and errors. Describe dynamic behavior explicitly. For instance, if the handler accepts `limit=51` and lowers it to 50, setting `maximum: 50` would incorrectly reject a valid input.
+Give each operation a nonempty `operationId` unique within the Cell. It becomes the MCP tool name by default. Set `"x-cell-mcp": false` on an individual OpenAPI operation to keep it HTTP-only. Use a JSON boolean. The operation stays documented and routable over HTTP. The runtime omits it from discovery and rejects direct tool calls or calls through an overlapping parameterized route. Keep binary transfers, signed URLs and credential delivery out of tool results. Enforce authorization inside the HTTP handler as well.
+
+Document accepted parameters, defaults, empty values, enums, units, normalization, responses, and errors. Describe dynamic behavior explicitly. For instance, if the handler accepts `limit=51` and lowers it to 50, setting `maximum: 50` would incorrectly reject a valid input.
 
 The adapter derives the tool definition and request mapping from the same OpenAPI file. It groups arguments by source to avoid collisions.
 
@@ -639,6 +695,11 @@ The Space Owner's plan applies even when an Editor deploys the Cell. The followi
 | Default request or buffered response size | 4 MiB | 8 MiB |
 | Maximum declared `limits.max_body_bytes` | 4 MiB | 16 MiB |
 | Maximum declared `limits.max_stream_bytes` | 32 MiB | 320 MiB |
+| Maximum single file | 4 MiB | 16 MiB |
+| Live file storage per Owner account | 256 MiB | 10 GiB |
+| Live files per Owner account | 1,000 | 50,000 |
+| Monthly file upload bytes per Owner account | 1 GiB | 20 GiB |
+| Monthly file upload attempts per Owner account | 1,000 | 10,000 |
 | Monthly egress per Owner account | 1 GiB | 50 GiB |
 | Concurrent large transfers per Owner account | 1 | 4 |
 | Compute units per UTC minute per Owner account | 768,000,000,000 | 7,680,000,000,000 |
@@ -649,13 +710,16 @@ All Spaces owned by the same account share the monthly egress allowance, large t
 
 An invocation uses one large transfer slot if either its response body or the combined request bodies it sends upstream exceed the plan's default buffered size. For a streamed response, Cell checks `Content-Length` when known and the effective stream limit otherwise. On Pro, an 8 MiB stream of known length uses no slot by itself. An unknown-length stream with a 16 MiB limit uses one.
 
-Cell counts application response bodies and the request bodies your Cell sends upstream. Bytes already transferred count even if the request fails or the caller disconnects. Each request counts toward the UTC calendar month in which Cell admitted it. Cell reserves capacity before transfer and releases unused bytes when it settles the request. If the runtime loses contact before reporting the result, the reservation counts in full.
+Cell counts application response bodies, request bodies your Cell sends upstream and management downloads of Files and capacity KV. A preview uses the same egress allowance as a download. A management download reserves the exact size from the same read and uses no invocation or guest CPU allowance. Bytes already transferred count even if the request fails or the caller disconnects. Each request counts toward the UTC calendar month in which Cell admitted it. Cell reserves capacity before transfer and releases unused bytes when it settles the request. If the runtime loses contact before reporting the result, the reservation counts in full.
 
 Cell adds the compute units used by an invocation to the CPU budget counter for the UTC minute in which it settles. Once the counter reaches the budget, Cell rejects new invocations for that Owner until the next UTC minute. Each invocation still has its own `limits.cpu_ms` budget.
 
 Run `cell me` to check the signed-in account's usage across the Spaces it owns. For exact values, use `cell me --json`.
 
 - The `usage.egress_bytes` total for `usage.month_utc` already includes `usage.reserved_bytes`. Compare that total with `quotas.monthly_egress_bytes`. The monthly breakdown includes `response_bytes`, `outbound_bytes` and `requests`. Small requests share a prepaid allowance for up to two seconds. Their totals appear after the window closes and its last request finishes. A temporary outage can delay settlement.
+- Compare `usage.file_storage_bytes` and `usage.file_count` with `quotas.max_file_storage_bytes` and `quotas.max_file_count`. Check `usage.file_upload_bytes` and `usage.file_uploads` against `quotas.monthly_file_upload_bytes` and `quotas.monthly_file_uploads`. Check `quotas.max_file_bytes` before starting an upload. It can be lower than the maximum in this table. A handler serving files must also declare a sufficient `limits.max_stream_bytes`.
+- All regions and data scopes share the Owner's allowance. File totals reflect recent storage reports. Unused reservations can temporarily reduce available space while uploads finish or other Spaces return their allowance. Replacing a file counts its new size once toward live storage. Deleting a file frees space after reconciliation. A recoverable Space retains its files.
+- An accepted direct upload counts its declared bytes once, even if canceled or never published. A stream counts its declared length or reserves up to the available single-file limit. Confirmed completion returns unused bytes. Interrupted transfers can consume the reservation. Upload counts and bytes reset at the start of each UTC calendar month. Deleting files does not refund uploads or egress.
 - The monthly compute total covers invocations admitted that month. The CPU rate limit uses only the current minute's settlements.
 - Compare `usage.active_large_transfers` with `quotas.max_large_transfers`. Transfers still active at the start of a new month keep their slots.
 
@@ -763,6 +827,8 @@ Check the process exit code, then parse the appropriate stream. A JSON document 
 | `login`, `logout` | Account/session metadata or the local and remote logout results. | Login prints a private approval URL on stderr. Logout can clear local credentials but exit 1 when remote revocation is unconfirmed. |
 | Invalid options with `--json` | Empty. | Exit 2 with `INVALID_ARGUMENTS`. Use `--help` or `--version` for human-readable output. |
 
+A full JSON result can include an access secret, invitation link or private metadata. Redirect it to a private file in a trusted terminal, check that the command succeeded, then use `cell receipt FILE --json` to share only selected fields. This offline command reads one JSON document with a management receipt. It can print the phase, status, UUIDs, version numbers, access mode, activation flag and Wasm and description digests. It omits arbitrary request strings, URLs, source metadata, credentials, values and error text. It summarizes a file. Verify the live target separately.
+
 A management error has `name`, `message`, `data`, `status` and `request_id`. The last two are null without an HTTP response. `request_id` is the value of the HTTP `x-request-id` header. The optional `receipt` links [a write to its operation](#operation-receipts). A local usage error and a server rejection are different from an uncertain write.
 
 ```json
@@ -785,18 +851,21 @@ Never print a full management success document to a shared log. First creation, 
 
 ## Add user sign-in to a Cell
 
-Version 0.19.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Replace `reader-demo` in the client examples with the name of your Space.
+Version 0.20.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Replace `reader-demo` in the client examples with the name of your Space.
 
-Folio uses public service access and checks the application session for reader data. Only deploy it if the owner has authorized public access and activation. First [check the account and Space, set `SPACE_ID` and prepare private receipt storage](#first-cloud). The following commands run from the kit root. If creation fails, stop and inspect the existing target before any deployment.
+Folio uses public service access and checks the application session for reader data. Only deploy it if the owner has authorized public access and activation. First [check the account and Space, set `REGION` and `SPACE_ID` and prepare private receipt storage](#first-cloud). The following commands run from the kit root. If creation fails, stop and inspect the existing target before any deployment.
 
 ```sh
 (
   set +x
-  set -eC
+  set -euC
   umask 077
   cell pack --manifest-dir examples/folio --output "${RECEIPTS:?}/folio.tar.gz"
-  cell cell create --space "${SPACE_ID:?}" folio --auth public --json > "$RECEIPTS/folio-create.json"
-  cell deploy --space "$SPACE_ID" --cell folio "$RECEIPTS/folio.tar.gz" --json > "$RECEIPTS/folio.json"
+  cell --region "${REGION:?}" cell create --space "${SPACE_ID:?}" folio --auth public --json > "$RECEIPTS/folio-create.json"
+  cell --region "$REGION" deploy --space "$SPACE_ID" --cell folio "$RECEIPTS/folio.tar.gz" \
+    --cell-id "$(jq -er '.cell.id' "$RECEIPTS/folio-create.json")" \
+    --expected-version "$(jq -er '.cell.config_version' "$RECEIPTS/folio-create.json")" \
+    --expected-auth-mode public --json > "$RECEIPTS/folio.json"
   jq -e '.activated == true and .receipt.phase == "done"' "$RECEIPTS/folio.json"
 )
 ```
@@ -824,13 +893,15 @@ const reader = miniProgram({ space: "reader-demo", applicationId }, wx)
 const user = await reader.login()
 const { account } = await reader.auth("account")
 if (user.id !== account.id) throw new Error("Reader changed")
-const result = await reader.request("folio", "/shelf", {
+const { body: result } = await reader.request("folio", "/shelf", {
   method: "PUT", data: { text: "Night Flight" },
 })
-const shelf = await reader.request("folio", "/shelf")
+const { body: shelf } = await reader.request("folio", "/shelf")
 if (!result.saved || shelf.text !== "Night Flight") throw new Error("Shelf mismatch")
 await reader.logout()
 ```
+
+`request()` on both clients accepts JSON values for non-GET requests. Omit `data` on GET. A completed success returns `{status, body, requestId}` with the original HTTP status. HTTP 204 has `body: null`. HTTP 202 rejects with `OPERATION_PENDING` and status 202. Preserve any request ID and use the application's status mechanism. An application error preserves its HTTP status and machine code. Keep pending and unknown writes out of automatic retry loops.
 
 `login()` calls `wx.login()` and keeps the session in memory. If it returns `IDENTITY_LINK_REQUIRED`, ask the reader to use a linked sign-in method to verify and link the new identity. Nicknames, emails and client-supplied OpenIDs are insufficient proof. A reader can sign in again through another verified application. Each Space requires a separate login even within one Realm. Cells share storage only within the same Space.
 
@@ -921,7 +992,7 @@ For direct clients, POST the action in the JSON body to `/applications/{space}/a
 
 #### Confirm a Workspace write
 
-A successful application Workspace write carries the server's `operation_id` and `phase: "done"`. The SDK checks the supplied ID, target Workspace, version and the fields specific to the action. A new Workspace starts at version 1. A write with `expected_version` must return that version plus one. An invitation also needs the one-time secret and invitation metadata. A deleted Workspace must have `status: "deleted"`. Application account closure confirms the account ID.
+A successful application Workspace write carries the server's `operation_id` and `phase: "done"`. The SDK checks the supplied ID, target Workspace, version and the fields specific to the action. A new Workspace starts at version 1, with an active owner, no transfer and the requested profile. A complete Workspace includes the owner UUID, role, timestamps and transfer state. The SDK checks the requested member, invitation or transfer ID on the corresponding changes. A write with `expected_version` must return that version plus one. An invitation also needs the one-time secret and invitation metadata. A deleted Workspace must have `status: "deleted"`. Application account closure confirms the account ID.
 
 - HTTP 202, `pending` or `accepted` yields `OPERATION_PENDING`. A dropped connection, unreadable success, missing confirmation or mismatched result yields `OUTCOME_UNKNOWN`.
 - Keep `error.operationId`, `error.workspaceId` and any `error.requestId`. Check the team, membership, transfer offer or invitation history in the same application. An accepted invitation can report `joined=false` for an existing member.
@@ -1060,7 +1131,20 @@ Review the account ID and consequences, then confirm in the console or run `cell
 
 For a first deployment, private storage of receipts and a live test, see [Your first Cell](#first-cell). Before updating a service, run `cell cell get --space "$SPACE" my-cell` with your Cell name and verify the target, access mode and active version.
 
-`cell deploy` streams the `.tar.gz` produced by `cell pack`, creates an immutable release and activates it by default. The result includes the version, service URL and MCP endpoint. Use `--no-activate` to upload and validate without switching traffic, `--idempotency-key` to identify retries of the same deployment, and `--source-meta` for JSON metadata free of secrets.
+`cell deploy` checks the Wasm and description digests against the exact package it uploads. It creates an immutable release and activates it by default. Omitting the update flags requires an unused name and creates a private Cell. A pre-created Cell counts as an update. A soft-deleted name requires explicit `cell cell create` before an update can use the restored history.
+
+For an update, review `cell cell get --space "$SPACE_ID" my-cell --json` in your private terminal. Set `CELL_ID` and `CONFIG_VERSION` to the approved `cell.id` and `cell.config_version`. Check `cell.auth_mode` and the active release. A changed target, policy or version stops the write. Repeat the review before making a new decision.
+
+```sh
+# An approved update of an existing private Cell, staged without switching traffic.
+cell --region "${REGION:?}" deploy --space "${SPACE_ID:?}" --cell my-cell my-cell.tar.gz \
+  --no-activate --cell-id "${CELL_ID:?}" --expected-version "${CONFIG_VERSION:?}" \
+  --expected-auth-mode private
+```
+
+To activate or roll back, also verify `release.id` and `release.version_seq` from `cell releases list`. Supply `--release-id`, `--version`, `--cell-id` and `--expected-version`. For `cell cell delete`, supply the reviewed `--cell-id` and `--expected-version`. These checks also apply to API and MCP clients.
+
+The result includes the version, service URL and MCP endpoint. Use `--no-activate` to upload and validate without switching traffic, `--idempotency-key` to identify retries of the same deployment, and `--source-meta` for JSON metadata free of secrets.
 
 Deployments are independent of managed settings. Add or rotate a Variable or Secret after deployment and verify it with a real request after the snapshot refresh. The handler validates missing or empty inputs. No new build or deployment is required.
 
@@ -1075,7 +1159,7 @@ To reserve a name or set secrets before deployment, create the Cell before the [
 printf '%s' "$API_KEY" | cell env set --space "$SPACE" --cell my-cell API_KEY --value-stdin
 ```
 
-Supply `API_KEY` through your process's secret source. Omit `--cell` for a shared Space setting. A Cell-specific value takes precedence. `env list` hides secret values. Use `--public` for a regular setting and `--change-kind` with a replacement value to change the classification. For an explicit version check, pass the observed version unchanged with `--expected-version`. Use zero only for creation. When omitted, the CLI reads the current version before writing.
+Supply `API_KEY` through your process's secret source. Omit `--cell` for a shared Space setting. A Cell-specific value takes precedence. `env list` hides secret values. Use `--public` for a regular setting and `--change-kind` with a replacement value to change the classification. For an explicit version check, pass the observed version unchanged with `--expected-version`. Use zero only for creation. When omitted, the CLI reads the current version before writing. A confirmed replacement returns a fresh version and the stored classification. Deletion returns the removed version.
 
 <a id="cloud-commands"></a>
 
@@ -1089,7 +1173,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.19.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.20.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"
@@ -1105,6 +1189,9 @@ cell space domain unbind --binding-id "$BINDING_ID" --space "$SPACE_ID"
 | Command after `cell` | Purpose |
 | --- | --- |
 | `login/logout/status/me` | Authorize the CLI, end its session or check your identity |
+| `receipt FILE` | Print [selected receipt fields](#cli-json) offline, with no session or network access |
+| `operation --list-intents` / `operation --intent <UUID>` | Find a local record and look up the original management operation after a lost response |
+| `operation --idempotency-key <KEY> --kind space-create` or `--kind effect` | Look up the original key in its [management namespace](#operation-receipts) |
 | `operation <UUID>` | Check the original operation with a valid session for the same account, including unconfirmed remote revocation during logout |
 | `sessions list/revoke` / `account get/close` | Manage your sessions and account |
 | `member list/update/remove/leave` / `invite create/list/revoke/preview/accept` | Manage Space membership and invitations |
@@ -1120,9 +1207,10 @@ cell space domain unbind --binding-id "$BINDING_ID" --space "$SPACE_ID"
 | `logs` | Query runtime logs by time, `request_id` and cursor when logging is available |
 
 ```sh
-cell releases list --space alpha --cell hello
+cell releases list --space "${SPACE_ID:?}" --cell hello
 # Only after authorization to reactivate this exact release
-cell rollback --space alpha --cell hello --version 1
+cell rollback --space "${SPACE_ID:?}" --cell hello --version 1 \
+  --cell-id "${CELL_ID:?}" --expected-version "${CONFIG_VERSION:?}" --release-id "${RELEASE_ID:?}"
 cell --json space list --page-index 0 --page-size 20 --order-by name.asc
 ```
 
@@ -1231,7 +1319,7 @@ curl --config "$CURL_CONFIG" --fail --get "$CELL_BASE/download" \
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.19.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). The kit checks each Rust block against this SDK. Run the sample project to verify host operations.
+`v0.20.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](#resources-live). The kit checks each Rust block against this SDK. Run the sample project to verify host operations.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
@@ -1290,7 +1378,7 @@ The caller sends an application session and chooses a team using `X-Cell-Workspa
 
 Select **Data scope** in **New table** or **New collection**, or set `data_scope` on `open_or_create`. Tables and collections have one immutable scope and share one definition across all accounts or teams. Manage the definition with the console or `cell resource` without a User or Workspace target. Open it by name in the handler and inspect `handle.data_scope()`. Records, business keys, indexes, counts, versions and references follow the definition. References, joins and transactions must stay in the same partition. For raw KV, capacity and file calls, add `"data_scope":"user"` or `"data_scope":"workspace"` to each operation's arguments, including each batch item's `body` and stream options. Guest arguments select only the scope. The host supplies the verified identity. Missing identity fails the operation. A User handle cannot select another account.
 
-Use the same file handle scope for upload creation, completion and cancellation. Keep signed upload and download URLs private. They can remain usable for up to 15 minutes, until `expires_at`, even after account or membership access is revoked. Check permissions again before serving a new URL. A direct upload still needs an authorized completion call before publication. Use server-mediated streaming when every new download must check access.
+Use the same file handle scope to create, inspect, complete and cancel an upload. A signed PUT can stay usable for up to 15 minutes after issue, even if membership changes. Publication checks access again. Authorize each [download or image preview](#file-access) at the application endpoint.
 
 For a local test, open `examples/team-docs` and choose four distinct UUIDs for `REALM`, `ALICE`, `NORTH` and `SOUTH`. In one terminal start a test member with access to two teams. In another terminal in the same directory, use the same IDs with `cell invoke`. These flags use a temporary local credential. They require no cloud session.
 
@@ -1420,7 +1508,7 @@ In WIT package `cell:platform@1.0.0`, the `application` world imports `resources
 | `documents` | `insert` takes `value`. `put` takes `id` and a complete `value`. For `update`, send `id`, `if_version` and `patch`. Put `set` and `remove` alongside `patch`, as in `{"name":"orders","id":"<ID>","if_version":"<VERSION>","patch":{"qty":3},"set":[{"path":["meta","tag"],"value":null}],"remove":[["draft"]]}`. A `set` inside `patch` is a normal property. Use `list` to page by ID and `count` for the total. Neither accepts filters. |
 | [Pagination and types](#pagination) | Use `pos` for table queries and document listings. `handle.browse(args).await?` selects `no_total: true`. For exact totals use `query` on a table or `call("list", args)` on a document collection. Use decimal strings for exact decimal fields and RFC 3339 timestamps for time fields. |
 | `batch` and `transaction` | `resources::batch(&items)` returns individual results. `resources::atomic(&items)` commits everything or rolls it all back. One item might be `{"resource":"tables","action":"get","body":{"name":"inventory","key":{"sku":"A"}}}`. Atomic and interactive transactions combine CRUD, queries and counts for Tables and Documents. Schema changes, KV and Files are outside their scope. For an interactive transaction, call `resources::Transaction::begin().await?`, use `step(resource,action,body)` and finish with `commit` or `rollback`. |
-| `files` | Use `path` for `stat`, `delete` and `presign_read`. Add `if_version` for `delete_if_version`. Generate and retain a fresh UUID as `upload_id` before `create_upload`. Supply `path` and `upload_id` plus optional `size`, `content_type` and `if_version`. PUT the bytes to `url`, then call `complete_upload` with the same `upload_id`. Check `status` after a disconnect. Repeating confirmation within one hour of publication returns the original result. Cancel with `abort_upload`. Use `prefix` and `after` for `list`. |
+| `files` | Use `path` for `stat`, `read_stream` and `delete`. Add `if_version` for `delete_if_version`. For `list`, pass `prefix`, `page_size` and an optional `after`. Use `delimiter: "/"` to group directories. For `create_upload` send `path`, a fresh UUID as `upload_id` and the exact byte `size`. Add an optional `content_type` and one write condition. Send `upload_id` to `status`, `complete_upload` or `abort_upload`. You can also bind these requests to the original `path`. |
 
 #### Change a schema without losing data
 
@@ -1432,7 +1520,7 @@ In WIT package `cell:platform@1.0.0`, the `application` world imports `resources
 
 #### Stream data and build tools
 
-`resources::write_stream(Model::Files, json!({"path":"reports/a"}))` returns a writer. Await `send(&bytes).await` for each chunk before sending the next, then call `finish().await`. Dropping an unfinished writer cancels the stream. Use `resources::read_stream(Model::Files,json!({"path":"reports/a"}))` and `next_chunk().await` to read. For capacity KV, use `Model::Capacity` and `key`. Check the outcome of interrupted writes before attempting them again, including direct uploads.
+Use [typed file handles](#file-access) for attachments. For capacity KV, call `resources::write_stream(Model::Capacity, json!({"key":"reports/a"}))` and `resources::read_stream(Model::Capacity, json!({"key":"reports/a"}))`. Await `send(&bytes).await` before the next chunk and `finish().await` to commit. Dropping an unfinished writer cancels the stream. A WIT file reader provides `snapshot()` and the P3 `forward-file` operation takes ownership of the unread handle. Capacity readers have no file snapshot.
 
 Management data routes start with `/_cell/resources` locally and `/spaces/{space_id}/resources` in the cloud. Append `/{resource}/{action}` for shared data or structural changes. Append `/users/{realm_id}/{user_id}/{resource}/{action}` or `/workspaces/{realm_id}/{workspace_id}/{resource}/{action}` for one target. The cloud directories at `/users/list` and `/workspaces/list` accept a POST with optional `realm_id`, the matching `user_id` or `workspace_id`, `query` and top-level pagination fields. Append `/config/{action}` for configuration. Prefer the CLI for session access.
 
@@ -1440,7 +1528,7 @@ Management data routes start with `/_cell/resources` locally and `/spaces/{space
 - POST `read_stream` with JSON to receive raw bytes.
 - PUT `write_stream` with query parameters and a raw byte body. JSON CLI commands don't forward binary streams.
 
-For failures, inspect `status`, `name`, `message`, `data` and the request ID. A 404 can indicate a missing resource. A 409 signals a conflict and a 412 signals a version mismatch. If you receive `OUTCOME_UNKNOWN`, check the original result.
+For failures, inspect `status`, `name`, `message`, `data` and the request ID. A `done` receipt only confirms the management step. Verify the action's required result, target, version or upload ID and each batch item. A rejected or malformed result cannot confirm the intended change. Keep the operation ID. Honor `Retry-After` for safe retries. A numeric platform delay is available as `data.retry_after_secs` in CLI and resource errors. HTTP 413 `FILE_TOO_LARGE` requires a smaller file. HTTP 429 `FILE_QUOTA_EXCEEDED` identifies the exhausted allowance in `data.quota`. On `FILE_BUDGET_CHANGED` or `FILE_USAGE_UNAVAILABLE`, check the original operation or upload before making a new request. A 404 can indicate a missing resource. A 409 signals a conflict and a 412 signals a version mismatch. If you receive `OUTCOME_UNKNOWN`, check the original result.
 
 | Task | Guide |
 | --- | --- |
@@ -1459,7 +1547,7 @@ Use separate Spaces for mutually untrusted code. Use User data scope for private
 use cell_sdk::resources::{self, Model};
 use serde_json::{json, Value};
 
-async fn read_logo_and_profile(id: &str) -> resources::Result<(Value, Value)> {
+async fn read_logo_and_profile(id: &str) -> resources::Result<(resources::FileInfo, Value)> {
     let profiles = resources::open(Model::Documents, "profiles", Some(&json!({}))).await?;
     let profile = profiles.get(id).await?;
     let logo = resources::files().stat("branding/logo.svg").await?;
@@ -1639,6 +1727,8 @@ async fn insert_order(code: &str, number: &str) -> resources::Result<Value> {
 
 Create the referenced table first during setup with `resources::open_or_create_table::<Customer>().await?`, then create the order table. Use `open_table` when serving a request that requires a prepared model. A missing customer prevents insertion. A duplicate business key raises a conflict. To update selected fields on conflict, use the `upsert` action with `conflict_target: "primary"`, `values` and `changes`. The checkout seed uses this inside a transaction so that rerunning it preserves the example's row count.
 
+An upsert returns `matched_key: null` on insertion. When it updates an existing row, `matched_key` lists the columns of the unique key in your selected view. Check all of them, allowing for explicit edits to a key. On a single-row result, `normalized` identifies any supplied values returned in canonical form, for example `{"price":"decimal","seen":"timestamp"}`. The other possible conversion is `reference` to a canonical UUID. Ordinary strings and JSON must match exactly. In particular, `"0001"` and `"1"` are different product codes.
+
 <a id="tables-query-example"></a>
 
 #### Query customers through orders and orders through line items
@@ -1674,7 +1764,7 @@ Express a rename explicitly as `old_name -> new_name` to preserve field identity
 
 ### Documents
 
-Use Documents to store flexible JSON by ID and edit individual paths. Objects preserve their keys and values, including nested arrays. Formatting and key order can change. Use Tables for field filters, custom sorting, indexes and joins.
+Use Documents to store flexible JSON by ID and edit individual paths. Keep documents within 121 levels of objects and arrays, including paths created by an edit, so they fit in a batched list response. Objects preserve their keys and values, including nested arrays. Formatting and key order can change. Use Tables for field filters, custom sorting, indexes and joins.
 
 ```json
 {
@@ -1694,15 +1784,74 @@ Different documents can be updated concurrently. Supply the expected version to 
 
 List documents in ID order with `list`. Use `pos.order_by` with `["id.asc"]` or `["id.desc"]`, and `no_total: true` when you only need the next page indicator. Use `count` for the number of documents in the current scope.
 
+<a id="file-access"></a>
+
 ### Files
 
-Files use logical paths such as `invoices/order-42.pdf`. Work with paths, metadata, versions, upload operations and their results. A path prefix grants no access. Check permissions on the corresponding order or user in the application.
+Use Files for small attachments and images. A path such as `invoices/order-42.pdf` is relative and at most 1,024 UTF-8 bytes. Use nonempty segments. Avoid backslashes, control characters, `.` and `..` segments. A prefix conveys no permission. Verify the current user and the user's right to access the record before returning a body or issuing a PUT.
 
-Stream small or generated content directly. For large browser uploads, start a direct upload through the SDK or Cell API, send the bytes to the returned temporary URL, then publish with the original `upload_id`. Treat the URL as a credential. Use it unchanged and keep it out of logs.
+#### Publish a file
 
-Pass `if_version` to guard an edit. The service checks it when the upload starts and when it publishes. A competing update or deletion causes a conflict. Without a version, the last successful publication wins and can recreate a deleted path. A stream uses no upload ID. If its completion response is lost, do not automatically repeat the write.
+Choose `if_absent: true` to create a new path or `if_version` to replace a version you reviewed. The service checks the condition before transfer and at publication. A conflict returns HTTP 412 with `VERSION_CONFLICT`. Check `data.current_version` before deciding how to proceed. With neither condition, the last successful publication wins and can recreate a deleted path.
 
-Direct uploads expire after 15 minutes. For one hour after publication, confirming again with the original ID returns the original result, even after a replacement. Cancellation cannot undo a published file. See [Concurrent uploads](#file-upload).
+```rust
+use cell_sdk::resources::{self, FileWriteOptions};
+
+async fn create_note(text: &[u8]) -> resources::Result<resources::FileInfo> {
+    let options = FileWriteOptions {
+        size: Some(text.len() as u64),
+        content_type: Some("text/plain"),
+        if_absent: true,
+        ..Default::default()
+    };
+    let mut writer = resources::user()?.files().write_stream("note.txt", options).await?;
+    for bytes in text.chunks(64 * 1024) {
+        writer.send(bytes).await?;
+    }
+    writer.finish().await
+}
+```
+
+A stream has no upload ID. A disconnected write can still have committed. Check the original state before deciding whether to write again. For browser or Mini Program input, prefer a [fixed-length direct upload](#file-upload). Keep the chosen ID and use the original scope to check its publication.
+
+#### Serve a download or a private preview
+
+```rust
+use cell_sdk::{resources, Response};
+
+async fn download_note(version: &str) -> resources::Result<Response> {
+    let file = resources::user()?.files().read_stream("note.txt", Some(version)).await?;
+    file.into_response()
+}
+```
+
+Use `None` to read the current version. The reader's `snapshot()` returns the exact size, content type, ETag and version of the selected bytes. Call `next_chunk().await` to process chunks **or** `into_response()` to forward the unread body once. The P3 host streams it without collecting the whole file in Wasm. It sends `Content-Length`, `Content-Type`, `ETag` and `X-File-Version`. The SDK defaults to a private, non-cacheable attachment with MIME sniffing disabled.
+
+Use a dedicated authenticated GET route. Keep untrusted HTML, SVG and other active content as attachments. For a preview, allow only the raster formats your application accepts. Use an image element, release the object URL when the view closes and treat the uploaded type as untrusted. Downloads and previews pass through your handler. No storage read URL is returned.
+
+#### Connect a browser or Mini Program
+
+The private `examples/checkout` service exposes `POST /files` for the four upload actions and `GET /files/{name}` for a download. These are application routes. Checkout stores each signed-in user's files separately and accepts a single safe filename. Keep the Cell secret on your server and add it only to these exact routes on the trusted runtime. Use the [JavaScript adapter](#application-identity) and the server example in `crates/cell-sdk/js/README.md`. Never expose the rest of Checkout to make file calls public.
+
+```js
+// browser is a signed-in webClient. Store the ID before the first network request.
+const upload_id = crypto.randomUUID()
+const file = document.querySelector('input[type="file"]').files[0]
+const { body: info } = await browser.upload("checkout", "/files", {
+  file, path: "photo.png", upload_id, content_type: "image/png"
+})
+const { body: blob } = await browser.download("checkout", "/files/photo.png", {
+  query: { if_version: info.version }
+})
+const preview = URL.createObjectURL(blob)
+const image = document.querySelector("img")
+image.onload = image.onerror = () => URL.revokeObjectURL(preview)
+image.src = preview
+```
+
+`upload()` defaults to create-only and sends the bytes once. Use `if_version` for edits. Allow PUT from your application origin in storage CORS and restrict `uploadOrigins` to trusted origins. Send the raw body without Cell credentials or cookies. The browser receives a Blob. For a versioned download, the client checks HTTP 200, the exact length, the ETag and the selected file version. Read `size`, `version` and `etag` on the download result when the endpoint returns file metadata. Mini Programs use an ArrayBuffer in each direction and require exact, registered upload origins without redirects. Call a dedicated session-protected file service from the Mini Program.
+
+`request()` handles JSON, `download()` handles binary responses. Preserve `status`, `requestId`, `retryAfter` and `uploadId` when available. With a lost reply, inspect the ID using `request()` and `{method:"POST", data:{action:"status",upload_id}}`. Do not automatically repeat the PUT. See [limits and metering](#hosted-http-limits).
 
 ### Combine resources
 
@@ -1890,18 +2039,20 @@ Use `["vendor.code"]` for the literal key containing a dot and `["customer","id"
 Assume `branding/logo.svg` is at version `v10`. The version numbers below are labels for this example. Real versions are opaque.
 
 ```rust
-use cell_sdk::resources;
-use serde_json::Value;
+use cell_sdk::resources::{self, UploadOptions, UploadReceipt, UploadTicket};
 
-async fn start(upload_id: &str, version: &str) -> resources::Result<Value> {
-    resources::files().create_upload("branding/logo.svg", upload_id, Some(version)).await
+async fn start(upload_id: &str, version: &str, size: u64) -> resources::Result<UploadTicket> {
+    let mut options = UploadOptions::new(size);
+    options.if_version = Some(version);
+    resources::files().create_upload("branding/logo.svg", upload_id, options).await
 }
 
-// Call only after the authorized client has PUT the bytes at the private URL.
-async fn complete(upload_id: &str) -> resources::Result<Value> {
-    resources::files().complete_upload(upload_id).await
+async fn complete(upload_id: &str) -> resources::Result<UploadReceipt> {
+    resources::files().complete_upload(upload_id, Some("branding/logo.svg")).await
 }
 ```
+
+Match `UploadTicket::Ready` for a temporary upload address and Unix `expires_at`. PUT exactly the specified bytes, including zero for an empty file. Call `complete_upload` after the PUT succeeds. If you receive `UploadTicket::Published`, use `result` and skip the PUT. In Rust, `UploadReceipt` contains `upload_id` and `file`. In JSON the fields of `file` appear at the top level. Use `status(upload_id)` to inspect `uploading`, `published`, `aborted` or `expired`. A published status includes `result`. To cancel an unfinished transfer, use `abort_upload(upload_id, Some(path))`. The PUT expires within 15 minutes. Repeating confirmation within one hour of publication returns the original receipt even after a replacement.
 
 Generate and retain a fresh UUID for `upload_id` before starting. Give the signed URL only to the authorized transfer client. Keep the URL out of logs and agent tool output.
 
@@ -1932,7 +2083,7 @@ sequenceDiagram
 | Conflict | Report it. If you decide to overwrite, inspect the current state and explicitly start a new operation. |
 | Canceled or expired | Start a new upload only if the user still wants to publish. |
 
-A completed byte transfer, a visible object or a single missing result cannot establish the outcome of publication. The original operation may still be committing. Keep the upload ID until you can verify the outcome. Reuse it only for the original target and intent.
+A completed byte transfer, a visible object or a single missing result cannot establish the outcome of publication. The original operation may still be committing. Keep the upload ID until you can verify the outcome. An aborted upload can be inspected for five minutes. Reuse it only for the original target and intent.
 
 Store the durable ID separately from credentials. Each status or completion request checks the Space and operation ownership. A WIT handle can expire at the end of a request, so use the stable operation ID for recovery across requests. If cancellation wins the race, publication stops. Canceling after publication leaves the result intact. Keep temporary URLs out of logs. Resume interrupted transfers only while the returned capability is valid and the storage service supports resumption at that point.
 
@@ -2131,7 +2282,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.19.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.20.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 
@@ -2323,7 +2474,7 @@ Use stable Space UUIDs for management. The hosting and collaboration routes that
 
 On an API that supports [regional Spaces](#cloud-regions), `GET /regions` returns `items` with `id`, `name`, `run_domain` and `accepting_new`. A region can keep serving existing Spaces while creation is paused. Only use regions listed by that endpoint.
 
-Send one `X-Cell-Region` header with the selected ID on Space requests, uploads, invitations, resource transfers and related platform MCP calls. Omission selects `run`. Explicitly selecting an invalid or unavailable region fails. Match the returned Space UUID, `region` and `run_domain` before using a target. Keep the same region on subsequent pages and receipt checks. A name in another region can refer to a different owner. Do not retry a failed write against it.
+Send one `X-Cell-Region` header with the selected ID on Space requests, uploads, invitations, resource transfers and related platform MCP calls. Omission selects `run`. Explicitly selecting an invalid or unavailable region fails. Match the returned Space UUID, `region`, `run_domain` and `run_url_base` before using a target. Keep the same region on subsequent pages and receipt checks. A name in another region can refer to a different owner. Do not retry a failed write against it.
 
 For `/applications/{space}/auth/*`, keep the region through discovery, login, callback, session checks and revocation. Set it explicitly on the management API request. Send business calls to the Space's returned runtime origin. See [application identity](#application-identity) for the preview SDK settings.
 
@@ -2345,11 +2496,27 @@ An HTTP request ID identifies one attempt. An operation ID identifies work that 
 - HTTP 202, `pending`, `accepted` or `OPERATION_PENDING` means confirmation is outstanding. Honor `Retry-After` when checking status. Stop after a bounded wait and retain the IDs.
 - `unknown`, `OUTCOME_UNKNOWN` or a disconnected request leaves the outcome unconfirmed. If there is no operation ID, check the target or a unique business key. An unkeyed remote resource write can lose its terminal receipt after 24 hours. A lookup returning 404 cannot prove the write failed.
 
+#### Recover when the first response is lost
+
+Before `space create`, `cell create` or `deploy` sends a write, the CLI saves the key beside the selected profile in `<config-file>.intents/`. It generates a key when omitted. An unwritable directory stops the write. Protect this directory like the profile. It holds the target, a timestamp and non-secret checksums, never the credential or response. Keep records until you have verified the outcome. Remove only records you no longer need for investigation.
+
+On a lost response, find `intent_id` in the CLI error or list local records after restarting. A confirmed response has `receipt.intent_id`. Use the original API, account and region. A saved intent records an attempt, even when the server never received it.
+
+```sh
+cell --region "${REGION:?}" operation --list-intents --json
+# Set INTENT_ID to the original local reference after checking the target and digests.
+cell --region "$REGION" operation --intent "${INTENT_ID:?}" --json
+```
+
+With only the original key, use `cell --region "$REGION" operation --kind effect --idempotency-key "$WRITE_KEY" --json`. Use `space-create` for `POST /spaces`. Use `effect` for Cell creation, deployment or a keyed cloud resource write. The HTTP equivalent is `GET /identity-operations/by-key/{kind}` with exactly one `Idempotency-Key` header. Keep the key out of URLs. Use the same token if the original scope was token-bound. A successful lookup returns only `operation_id`, `phase`, `kind` and `space_id`. It cannot submit work or recover credentials.
+
+After `done` read the resource again. For a deployment compare the Cell, active release or staged history, URLs and both digests with the privately saved intent. On a conflict, a 404 or any mismatch, stop and inspect the original action. A missing record is inconclusive. If a new Cell is live but its one-time credential was lost, get approval to invalidate it and privately run `cell --region "$REGION" secret rotate --space "$SPACE_ID" --cell "$CELL"`. Store the replacement and verify consumers. Do not recreate a Cell or rotate a credential merely to check the outcome.
+
 #### Supply an idempotency key
 
 `POST /spaces`, Cell creation, release upload and tracked cloud resource writes accept `Idempotency-Key`. Choose a fresh opaque key of 1 to 128 printable, non-whitespace ASCII characters for one intent. Never use a credential as the key. For resource writes the key belongs to one account and region. Keep the credential scope, Space, path, query, body and key together. A changed request with the same key can yield `IDEMPOTENCY_KEY_CONFLICT`.
 
-After authorization, this example increments a **test** counter once. Supply the verified region, Space UUID and a new operation key. Local calls omit `--cloud` and do not accept the flag. Read-only queries, plans, status lookups, signed reads, stream transfers and intermediate transaction steps do not accept an explicit key. For a schema change or file transfer, retain the original submission or upload ID as well.
+A nonempty `batch/execute` or `transaction/atomic` containing only supported reads uses normal data permissions without a write receipt. Keep the original key for any mixed batch that includes a write. After authorization, this example increments a **test** counter once. Supply the verified region, Space UUID and a new operation key. Local calls omit `--cloud` and do not accept the flag. Read-only queries, plans, status lookups, stream transfers and intermediate transaction steps do not accept an explicit key. For a schema change or file transfer, retain the original submission or upload ID as well.
 
 ```sh
 printf '%s' '{"key":"demo/views","delta":1}' |
@@ -2360,6 +2527,18 @@ printf '%s' '{"key":"demo/views","delta":1}' |
 Check the receipt and read the counter before taking another action. Repeating an admitted resource write can return `OPERATION_PENDING` or HTTP 409 `OPERATION_CLOSED` with the original phase. A replay of some creation or deployment operations returns the saved result with `Idempotency-Replayed: true`. Do not assume a replay returns the original bytes or credential. Never switch region or generate a new key to bypass an uncertain result.
 
 Scoped API tokens remain available with `token:manage`. List them with `GET /tokens`, create one with `POST /tokens` (201) and revoke it with `DELETE /tokens/{token_id}`. Save the credential at issuance. Issuance replay returns 409 `TOKEN_ALREADY_ISSUED`. Revoke a lost credential before requesting another. Replaying Cell creation also omits the original secret.
+
+#### Deploy and switch a release over HTTP
+
+Send `X-Cell-Region` and use the reviewed Space UUID in `/spaces/{space}/cells/{cell}`. Inspect the Cell with GET. The release list under `/releases` includes immutable release IDs and sequences.
+
+| Request under the Cell path | Required conditions |
+| --- | --- |
+| `POST /releases` with `Content-Type: application/gzip` | Send the output of `cell pack`. Omitting all target parameters requires an unused name. Publication creates a private Cell. An update requires the query parameters `cell_id`, `expected_version` and `expected_auth_mode`, including for a pre-created Cell. Use `activate=false` to stage either kind. |
+| `POST /activate` or `POST /rollback` | Send a JSON object with `cell_id`, `expected_version`, `expected_release_id` and `version_seq`. Verify the release belongs to this Cell. |
+| `DELETE` on the Cell path | Pass `cell_id` and `expected_version` as query parameters. This takes the Cell offline and retains history. |
+
+The expected version is the reviewed `cell.config_version`, distinct from the immutable release sequence. Check `CELL_ALREADY_EXISTS` and `VERSION_CONFLICT` before considering a new change. A successful upload returns `cell`, `release`, `activated`, `public_url` and `mcp_url`. Match the Space, Cell, access mode, both digests and activation choice. When activated, both the release ID and sequence must match the active ones. Verify the live behavior separately.
 
 #### Manage scoped application data
 
@@ -2397,7 +2576,7 @@ All page indexes start at zero. Keep the same identity, region, filters and orde
 | Management GET lists such as Spaces and Cells | Query parameters `page_index`, `page_size` (1–100, default 20) and endpoint-specific `order_by`, e.g. `name.asc`. In platform MCP, supply sort clauses as an array. | `Paged<T>` returns `items`, `page_index`, `page_size`, `total_items` and `total_pages`. Stop when `page_index + 1 >= total_pages`. |
 | Application Workspaces, members and invite history | POST the list action with top-level `page_index`, `page_size` (1–100, default 20) and `order_by` as an array. | The response includes exact totals. Use the supported [Workspace sort fields](#application-workspaces). |
 | Tables `query` and Documents `list` | JSON body `pos` with `page_index`, `page_size` (1–1000, default 50) and `order_by` as an array. | Default requests include exact totals. For top-level `no_total: true` or SDK `browse` follow `has_more`, without totals. Checkout's HTTP endpoints choose this lighter mode by default. |
-| Standard KV, capacity KV and Files | POST `prefix` and `page_size`. Pass `next` unchanged as `after` on the next request. | Stop when `next` is absent or null. A capacity page can contain no live values while a continuation remains. |
+| Standard KV, capacity KV and Files | POST `prefix` and `page_size`. For Files, `list_dir(prefix, after, page_size)` uses `delimiter: "/"`. Directory entries are grouped before paging and have `{"prefix":"photos/"}`. Other entries are file metadata. Keep scope, prefix and delimiter fixed. Pass `next` unchanged as `after` on the next request. | Stop when `next` is absent or null. A capacity page can contain no live values while a continuation remains. |
 | Runtime and business logs | Set `limit` (1–500) and a time range. | Pass `next_cursor` unchanged as `cursor` with the same filters. Stop when no continuation remains. |
 
 For a counted query, send `{"name":"inventory","pos":{"page_index":0,"page_size":20,"order_by":["sku.asc"]}}` to `tables/query`. To browse the same order, add `"no_total":true` alongside `pos`. Follow [the runnable queries](#tables-query-example).
@@ -2453,7 +2632,26 @@ HTTP 400 with RPC `-32020` identifies missing or mismatched metadata headers. Co
 | Create a Space | `space_create` requires authorization to allocate a name in this region. The response contains Space metadata. |
 | Configure an existing Cell | `cell_update_settings` requires the current integer `config_version` as `expected_version`. Confirm any exposure or status change first. |
 | Write an ordinary variable | `env_set` requires `is_secret: false` and an expected version. Use numeric 0 to create, or the exact version string to replace. Changing the kind is unavailable through MCP. |
-| Delete or roll back | `env_delete`, `cell_delete` and `cell_rollback` require explicit authorization for the target plus `confirm: true`. Verify the current version or release first. |
+| Delete or roll back | After explicit authorization, pass `confirm: true`. For `env_delete` include the exact entry version as `expected_version`. For `cell_delete` and `cell_rollback` include `cell_id` and the reviewed `expected_version`. Rollback also requires `expected_release_id` and `version_seq`. |
+
+Each entry in `tools/list` includes an `inputSchema` and an `outputSchema`. The latter applies to `result.structuredContent`. A write requires `isError: false`, a successful delegated status, a nonempty operation ID, `phase: "done"` and a matching business result. A shape check cannot confirm the caller's intent. In particular, verify the selected scope, key, classification and new version after `env_set`. Keep values private.
+
+For example, this result reports a pending management write. Keep the original ID and request ID. Do not repeat the write.
+
+```json
+{
+  "isError": true,
+  "structuredContent": {
+    "status": 202,
+    "request_id": "attempt-1",
+    "operation_id": "e20d6921-2c40-4974-b48b-5017dbfa1445",
+    "phase": "pending",
+    "body": {"name": "OPERATION_PENDING", "message": "Check the original operation.", "data": null}
+  }
+}
+```
+
+For a read-only follow-up, change `Mcp-Name` and `params.name` to `operation_get` and pass `{"operation_id":"e20d6921-2c40-4974-b48b-5017dbfa1445"}` in `params.arguments`. Keep the protocol metadata, account and region. Even with `isError: false` and `status: 200`, check `body.operation_id` and `body.phase`. If the phase remains pending, wait within a fixed budget and retain the reference. For a lost first response, use the original key if supplied or inspect the intended target privately.
 
 Use the console or a trusted CLI terminal for Cell creation, secret input, credential rotation or invitation links. Use `cell env set --value-stdin` with private stdin for secrets. Keep one-time credentials out of model inputs and tool results. Deploy artifacts with the CLI or the release upload API.
 

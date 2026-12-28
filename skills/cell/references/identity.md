@@ -4,18 +4,21 @@
 
 # Add user sign-in to a Cell
 
-Version 0.19.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](storage.md#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Replace `reader-demo` in the client examples with the name of your Space.
+Version 0.20.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](storage.md#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Replace `reader-demo` in the client examples with the name of your Space.
 
-Folio uses public service access and checks the application session for reader data. Only deploy it if the owner has authorized public access and activation. First [check the account and Space, set `SPACE_ID` and prepare private receipt storage](development.md#first-cloud). The following commands run from the kit root. If creation fails, stop and inspect the existing target before any deployment.
+Folio uses public service access and checks the application session for reader data. Only deploy it if the owner has authorized public access and activation. First [check the account and Space, set `REGION` and `SPACE_ID` and prepare private receipt storage](development.md#first-cloud). The following commands run from the kit root. If creation fails, stop and inspect the existing target before any deployment.
 
 ```sh
 (
   set +x
-  set -eC
+  set -euC
   umask 077
   cell pack --manifest-dir examples/folio --output "${RECEIPTS:?}/folio.tar.gz"
-  cell cell create --space "${SPACE_ID:?}" folio --auth public --json > "$RECEIPTS/folio-create.json"
-  cell deploy --space "$SPACE_ID" --cell folio "$RECEIPTS/folio.tar.gz" --json > "$RECEIPTS/folio.json"
+  cell --region "${REGION:?}" cell create --space "${SPACE_ID:?}" folio --auth public --json > "$RECEIPTS/folio-create.json"
+  cell --region "$REGION" deploy --space "$SPACE_ID" --cell folio "$RECEIPTS/folio.tar.gz" \
+    --cell-id "$(jq -er '.cell.id' "$RECEIPTS/folio-create.json")" \
+    --expected-version "$(jq -er '.cell.config_version' "$RECEIPTS/folio-create.json")" \
+    --expected-auth-mode public --json > "$RECEIPTS/folio.json"
   jq -e '.activated == true and .receipt.phase == "done"' "$RECEIPTS/folio.json"
 )
 ```
@@ -43,13 +46,15 @@ const reader = miniProgram({ space: "reader-demo", applicationId }, wx)
 const user = await reader.login()
 const { account } = await reader.auth("account")
 if (user.id !== account.id) throw new Error("Reader changed")
-const result = await reader.request("folio", "/shelf", {
+const { body: result } = await reader.request("folio", "/shelf", {
   method: "PUT", data: { text: "Night Flight" },
 })
-const shelf = await reader.request("folio", "/shelf")
+const { body: shelf } = await reader.request("folio", "/shelf")
 if (!result.saved || shelf.text !== "Night Flight") throw new Error("Shelf mismatch")
 await reader.logout()
 ```
+
+`request()` on both clients accepts JSON values for non-GET requests. Omit `data` on GET. A completed success returns `{status, body, requestId}` with the original HTTP status. HTTP 204 has `body: null`. HTTP 202 rejects with `OPERATION_PENDING` and status 202. Preserve any request ID and use the application's status mechanism. An application error preserves its HTTP status and machine code. Keep pending and unknown writes out of automatic retry loops.
 
 `login()` calls `wx.login()` and keeps the session in memory. If it returns `IDENTITY_LINK_REQUIRED`, ask the reader to use a linked sign-in method to verify and link the new identity. Nicknames, emails and client-supplied OpenIDs are insufficient proof. A reader can sign in again through another verified application. Each Space requires a separate login even within one Realm. Cells share storage only within the same Space.
 
@@ -140,7 +145,7 @@ For direct clients, POST the action in the JSON body to `/applications/{space}/a
 
 #### Confirm a Workspace write
 
-A successful application Workspace write carries the server's `operation_id` and `phase: "done"`. The SDK checks the supplied ID, target Workspace, version and the fields specific to the action. A new Workspace starts at version 1. A write with `expected_version` must return that version plus one. An invitation also needs the one-time secret and invitation metadata. A deleted Workspace must have `status: "deleted"`. Application account closure confirms the account ID.
+A successful application Workspace write carries the server's `operation_id` and `phase: "done"`. The SDK checks the supplied ID, target Workspace, version and the fields specific to the action. A new Workspace starts at version 1, with an active owner, no transfer and the requested profile. A complete Workspace includes the owner UUID, role, timestamps and transfer state. The SDK checks the requested member, invitation or transfer ID on the corresponding changes. A write with `expected_version` must return that version plus one. An invitation also needs the one-time secret and invitation metadata. A deleted Workspace must have `status: "deleted"`. Application account closure confirms the account ID.
 
 - HTTP 202, `pending` or `accepted` yields `OPERATION_PENDING`. A dropped connection, unreadable success, missing confirmation or mismatched result yields `OUTCOME_UNKNOWN`.
 - Keep `error.operationId`, `error.workspaceId` and any `error.requestId`. Check the team, membership, transfer offer or invitation history in the same application. An accepted invitation can report `joined=false` for an existing member.

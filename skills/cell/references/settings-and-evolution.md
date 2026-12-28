@@ -195,7 +195,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.19.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](checkout.md#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.20.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](checkout.md#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](checkout.md#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 

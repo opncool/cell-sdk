@@ -378,6 +378,7 @@ impl Transaction {
 }
 
 /// Pull a chunk only when the caller is ready. Dropping the handle cancels the download.
+#[derive(Debug)]
 pub struct Reader {
     #[cfg(target_arch = "wasm32")]
     inner: bindings::cell::platform::resources::Reader,
@@ -394,6 +395,27 @@ fn stream_error(reply: bindings::cell::platform::resources::Reply) -> Error {
         .unwrap_or_else(|| Error::local("INVALID_RESOURCE_RESPONSE"))
 }
 impl Reader {
+    /// File metadata from this read, or None for capacity KV.
+    pub fn file_snapshot(&self) -> Option<FileSnapshot> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let snapshot = self.inner.snapshot()?;
+            Some(FileSnapshot {
+                size: snapshot.size,
+                content_type: snapshot.content_type,
+                etag: snapshot.etag,
+                version: snapshot.version,
+            })
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        None
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn forward_file(self) -> Result<()> {
+        bindings::cell::platform::resources::forward_file(self.inner).map_err(stream_error)
+    }
+
     pub async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>> {
         #[cfg(target_arch = "wasm32")]
         {
@@ -540,83 +562,8 @@ impl Capacity {
         write_stream(Model::Capacity, self.0.arguments(args)).await
     }
 }
-#[derive(Clone, Copy)]
-pub struct Files(DataScope);
-pub fn files() -> Files {
-    Files(DataScope::Space)
-}
-
-impl Files {
-    pub async fn stat(self, path: &str) -> Result<Value> {
-        self.0
-            .call(Model::Files, "stat", json!({"path":path}))
-            .await
-    }
-    pub async fn list(self, prefix: &str, after: Option<&str>, page_size: u64) -> Result<Value> {
-        self.0
-            .call(Model::Files, "list", listing(prefix, after, page_size))
-            .await
-    }
-    pub async fn delete(self, path: &str) -> Result<Value> {
-        self.0
-            .call(Model::Files, "delete", json!({"path":path}))
-            .await
-    }
-    pub async fn delete_if_version(self, path: &str, version: &str) -> Result<Value> {
-        self.0
-            .call(
-                Model::Files,
-                "delete_if_version",
-                json!({"path":path,"if_version":version}),
-            )
-            .await
-    }
-    pub async fn create_upload(
-        self,
-        path: &str,
-        upload_id: &str,
-        if_version: Option<&str>,
-    ) -> Result<Value> {
-        self.0
-            .call(
-                Model::Files,
-                "create_upload",
-                conditional(json!({"path":path,"upload_id":upload_id}), if_version),
-            )
-            .await
-    }
-    pub async fn complete_upload(self, upload_id: &str) -> Result<Value> {
-        self.0
-            .call(
-                Model::Files,
-                "complete_upload",
-                json!({"upload_id":upload_id}),
-            )
-            .await
-    }
-    pub async fn abort_upload(self, upload_id: &str) -> Result<Value> {
-        self.0
-            .call(Model::Files, "abort_upload", json!({"upload_id":upload_id}))
-            .await
-    }
-    pub async fn presign_read(self, path: &str) -> Result<Value> {
-        self.0
-            .call(Model::Files, "presign_read", json!({"path":path}))
-            .await
-    }
-    /// Publish a complete file. Pass a version to guard against concurrent edits.
-    pub async fn write_stream(self, path: &str, if_version: Option<&str>) -> Result<Writer> {
-        write_stream(
-            Model::Files,
-            self.0
-                .arguments(conditional(json!({"path":path}), if_version)),
-        )
-        .await
-    }
-    pub async fn read_stream(self, path: &str) -> Result<Reader> {
-        read_stream(Model::Files, self.0.arguments(json!({"path":path}))).await
-    }
-}
+mod files;
+pub use files::*;
 
 impl Handle {
     pub async fn insert(&self, value: Value) -> Result<Value> {

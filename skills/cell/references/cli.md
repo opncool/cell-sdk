@@ -104,6 +104,8 @@ Check the process exit code, then parse the appropriate stream. A JSON document 
 | `login`, `logout` | Account/session metadata or the local and remote logout results. | Login prints a private approval URL on stderr. Logout can clear local credentials but exit 1 when remote revocation is unconfirmed. |
 | Invalid options with `--json` | Empty. | Exit 2 with `INVALID_ARGUMENTS`. Use `--help` or `--version` for human-readable output. |
 
+A full JSON result can include an access secret, invitation link or private metadata. Redirect it to a private file in a trusted terminal, check that the command succeeded, then use `cell receipt FILE --json` to share only selected fields. This offline command reads one JSON document with a management receipt. It can print the phase, status, UUIDs, version numbers, access mode, activation flag and Wasm and description digests. It omits arbitrary request strings, URLs, source metadata, credentials, values and error text. It summarizes a file. Verify the live target separately.
+
 A management error has `name`, `message`, `data`, `status` and `request_id`. The last two are null without an HTTP response. `request_id` is the value of the HTTP `x-request-id` header. The optional `receipt` links [a write to its operation](api-and-mcp.md#operation-receipts). A local usage error and a server rejection are different from an uncertain write.
 
 ```json

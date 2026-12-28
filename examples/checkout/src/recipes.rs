@@ -83,9 +83,20 @@ pub(super) async fn handle(path: &str, input: Value) -> Result<Value> {
                 .get("if_version")
                 .map(|_| field(&input, "if_version"))
                 .transpose()?;
-            let mut upload = resources::files().write_stream(RECEIPT, version).await?;
-            upload.send(b"Order web-0042, paid\n").await?;
-            upload.finish().await
+            let bytes = b"Order web-0042, paid\n";
+            let mut upload = resources::files()
+                .write_stream(
+                    RECEIPT,
+                    resources::FileWriteOptions {
+                        size: Some(bytes.len() as u64),
+                        content_type: Some("text/plain"),
+                        if_version: version,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            upload.send(bytes).await?;
+            Ok(json!(upload.finish().await?))
         }
         _ => Err(invalid()),
     }

@@ -18,9 +18,14 @@ impl Headers {
     /// Replace all existing values matching `name` (case-insensitive) with a single value.
     pub fn set(&mut self, name: impl Into<String>, value: impl Into<Vec<u8>>) {
         let name = name.into();
-        self.entries
-            .retain(|(existing, _)| !existing.eq_ignore_ascii_case(&name));
+        self.remove(&name);
         self.entries.push((name, value.into()));
+    }
+
+    /// Remove all values for this name.
+    pub fn remove(&mut self, name: &str) {
+        self.entries
+            .retain(|(key, _)| !key.eq_ignore_ascii_case(name));
     }
 
     /// Append a header entry without removing existing values with the same name.
