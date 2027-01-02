@@ -4,6 +4,8 @@
 
 # Resource access through cell_sdk, WIT and the Cell API
 
+Examples · Read a counter via asynchronous WIT and a bounded timer (`examples/wit-counter/README.md#ex-dev-08`)
+
 | Interface | Use it for | What you work with |
 | --- | --- | --- |
 | `cell_sdk` | Rust application code running in a Cell | Typed models, resource handles, application values and operation results |
@@ -96,6 +98,8 @@ Check the supported operations for each atomic boundary. Configuration batches, 
 <a id="versioned-delete"></a>
 
 #### Delete the current value or a specific version
+
+Examples · Inspect partial batch results and delete safely (`examples/checkout/README.md#ex-data-10`)
 
 Both KV types, Tables records, Documents and Files paths support `delete(target)`. This removes the value current at execution time and succeeds if the target is already absent. Capacity KV supports only this form. Standard KV, Tables, Documents and Files also support `delete_if_version(target, version)`. Obtain the version from a read or the target's metadata.
 

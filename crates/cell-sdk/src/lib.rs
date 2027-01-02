@@ -59,12 +59,19 @@ compile_error!(
     "features `p2` and `p3` are mutually exclusive; select `default-features = false, features = [\"json\", \"p2\"]` for WASI 0.2 cells"
 );
 
-#[cfg(not(any(feature = "p2", feature = "p3")))]
-compile_error!("either feature `p3` (default) or `p2` must be enabled");
+#[cfg(not(any(feature = "p2", feature = "p3", feature = "sse-callback")))]
+compile_error!("enable p3, p2, or sse-callback");
 
+#[cfg(feature = "sse-callback")]
+pub mod observer;
+
+#[cfg(any(feature = "p2", feature = "p3"))]
 mod headers;
+#[cfg(any(feature = "p2", feature = "p3"))]
 pub mod http;
+#[cfg(any(feature = "p2", feature = "p3"))]
 mod request;
+#[cfg(any(feature = "p2", feature = "p3"))]
 mod response;
 
 #[cfg(all(target_arch = "wasm32", feature = "p2"))]
@@ -72,8 +79,11 @@ mod wasi_bridge;
 #[cfg(all(target_arch = "wasm32", feature = "p3"))]
 mod wasi_p3_bridge;
 
+#[cfg(any(feature = "p2", feature = "p3"))]
 pub use headers::Headers;
+#[cfg(any(feature = "p2", feature = "p3"))]
 pub use request::{Method, Request, User};
+#[cfg(any(feature = "p2", feature = "p3"))]
 pub use response::{IntoResponse, Response};
 
 #[cfg(all(target_arch = "wasm32", feature = "p2"))]
@@ -195,5 +205,11 @@ macro_rules! export {
 }
 
 pub mod config;
+#[cfg(all(target_arch = "wasm32", feature = "p3", feature = "json"))]
+mod bindings {
+    wit_bindgen::generate!({world:"application",path:"wit"});
+}
+#[cfg(all(feature = "p3", feature = "json"))]
+pub mod postgres;
 #[cfg(all(feature = "p3", feature = "json"))]
 pub mod resources;

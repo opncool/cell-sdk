@@ -4,13 +4,14 @@
 
 A Cell is a service you can deploy on its own. Write an HTTP handler in Rust and compile it to WebAssembly. Your app can call it over HTTP, and AI agents can use the same handler through MCP tools built from your OpenAPI description. Handlers are stateless. To keep data between requests, use [key-value storage, tables, documents, or files](storage.md#managed-resources).
 
-This guide targets the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.20.0`. Use the matching CLI, SDK and skill. For a source checkout, use a matching local binary and [local SDK path](setup.md#standalone-project). For a published kit, verify the archive before installation.
+This guide targets the [Cell development kit](https://github.com/opncool/cell-sdk) `v0.21.0`. Use the matching CLI, SDK and skill. For a source checkout, use a matching local binary and [local SDK path](setup.md#standalone-project). For a published kit, verify the archive before installation.
 
 | Task | Start here |
 | --- | --- |
 | Build without an account | [Local walkthrough](#first-cell), [development commands](cli.md#commands), [machine output](cli.md#cli-json) |
 | Describe or call a service | [HTTP, OpenAPI and business MCP](http-and-mcp.md#self-description) |
 | Add sign-in and team data | [Application identity](identity.md#application-identity), [Workspace receipts](identity.md#workspace-receipts), [resource scopes](storage.md#user-storage) |
+| Query your own PostgreSQL database | [Local setup, binding and recovery](postgres.md#external-postgres) |
 | Choose and test storage | [Checkout](checkout.md#resources-live), [data models](data-models.md#resource-selection), [transactions](transactions.md#orders), [pagination](api-and-mcp.md#pagination) |
 | Manage a deployment | [Cloud](cloud.md#cloud), [management API and MCP](api-and-mcp.md#management-api), [verify a write](api-and-mcp.md#operation-receipts) |
 | Diagnose an unexpected result | [Verification and troubleshooting](troubleshooting.md#troubleshooting) |
@@ -18,6 +19,8 @@ This guide targets the [Cell development kit](https://github.com/opncool/cell-sd
 <a id="first-cell"></a>
 
 ## Build your first Cell
+
+Examples · Build a new service or guide a coding agent (`examples/hello/README.md#ex-dev-01`)
 
 Start with an empty directory and build a greeting service that both apps and agents can call. `cell dev` runs the service and handles local authentication. You can develop, test, and package the service without an account. Follow the steps yourself or give this section to a coding agent with terminal access. If you already have an artifact, skip to [deployment](#first-cloud).
 

@@ -4,6 +4,8 @@
 
 # Resource examples and design patterns
 
+Examples · Stream capacity KV and follow a sparse cursor (`examples/checkout/README.md#ex-data-03`) · Edit a nested document under a version guard (`examples/checkout/README.md#ex-data-06`)
+
 These nine scenarios use the public SDK. Run the [checkout example](checkout.md#resources-live) in an isolated project to inspect the results. Each Rust block is checked independently against the SDK for `wasm32-wasip2`. The compiled component in `examples/checkout` also exercises the host calls and recovery paths.
 
 ### 1. Choose a resource for each part of an application
@@ -24,6 +26,8 @@ All of these resources belong to the current Space. The application defines its 
 <a id="orders"></a>
 
 ### 2. Prevent duplicate orders and overselling
+
+Examples · Reserve once and roll back incomplete orders (`examples/checkout/README.md#ex-data-05`)
 
 In the single-shop checkout example, `checkout_orders` has a unique `order_no`. The [multi-shop model](data-models.md#table-model) uses a composite key instead. Seed the customer and insert an inventory row with `sku="demo"` and `qty=5` before reserving two units. The caller supplies a customer record ID obtained from the authorized customer lookup.
 
@@ -176,6 +180,8 @@ Use `["vendor.code"]` for the literal key containing a dot and `["customer","id"
 <a id="file-upload"></a>
 
 ### 6. Recover concurrent uploads to the same path
+
+Examples · Upload directly and check a private receipt (`examples/checkout/README.md#ex-data-08`)
 
 Assume `branding/logo.svg` is at version `v10`. The version numbers below are labels for this example. Real versions are opaque.
 

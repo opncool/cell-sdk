@@ -2,6 +2,8 @@
 
 Build a Rust service once and call it over HTTP or as an MCP tool. Cell runs your code as a stateless WebAssembly component. The CLI starts a local runtime, watches your files, and packages the same project for [Cell Cloud](https://cell.cool/).
 
+Find a working project by task in the [example index](examples/README.md). The [handbook](docs/development.md#examples) explains how the projects fit together.
+
 ## Test the SDK from source
 
 Install Git, [rustup](https://rustup.rs/) and your platform's [build tools](docs/development.md#platforms). These tests use the SDK in this checkout. You can run them without the Cell CLI or a cloud account.
@@ -18,6 +20,10 @@ To use this checkout in a project next to the `cell-sdk` directory, add the foll
 ```toml
 cell-sdk = { path = "../cell-sdk/crates/cell-sdk" }
 ```
+
+## Forward, observe or transform an event stream
+
+P3 applications can forward bytes directly or opt into a callback on local and hosted runtimes. The [SSE usage example](docs/development.md#sse-observer) counts tokens while preserving the original stream. The [transformation example](docs/development.md#sse-transform) emits selected counts after checking each block. Replay both examples locally with synthetic input, without an account or model API.
 
 ## Share documents across teams
 
@@ -56,6 +62,7 @@ rustup target add wasm32-wasip2
 - [Your first Cell](docs/development.md#first-cell) walks you through creating a project, describing its API, and testing both interfaces.
 - [Checkout](docs/development.md#resources-live) shows how to count views, track inventory, and place orders. `cell dev` keeps local data in `.cell/resources/` across restarts. Your local records and `.env` stay on your machine.
 - [Configuration and storage](docs/development.md#managed-resources) covers Variables, Secrets, KV, Tables, Documents, and Files. The [Rust SDK](crates/cell-sdk) and [configuration schema](schema/cell.schema.json) describe the interfaces.
+- [PostgreSQL inventory](examples/postgres/README.md) uses two local catalogs to demonstrate parameter binding and conditional updates. [Hosted PostgreSQL](docs/development.md#external-postgres) is off by default.
 - [Folio](docs/development.md#application-identity) shows how to sign in users and share records across a household.
 - [HTTP streaming](docs/development.md#stream-response) shows how to inspect upstream headers and forward large downloads. Try the [fanout example](examples/fanout) and check the [hosted limits](docs/development.md#hosted-http-limits) before deployment.
 - [More examples](examples/) cover parallel requests and a city guide.

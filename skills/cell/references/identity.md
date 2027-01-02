@@ -4,7 +4,9 @@
 
 # Add user sign-in to a Cell
 
-Version 0.20.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](storage.md#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Replace `reader-demo` in the client examples with the name of your Space.
+Examples · Sign in from a web app and save a note (`examples/folio/README.md#ex-id-03`) · Use the Mini Program adapter (`examples/folio/README.md#ex-id-04`) · Link a provider and review sessions (`examples/folio/README.md#ex-id-06`)
+
+Version 0.21.0 includes the web and Mini Program SDK in `crates/cell-sdk/js/identity.mjs` and a bookshelf example in `examples/folio`. You can [test Folio with local accounts](storage.md#user-storage) and package it locally. Live sign-in requires a hosted environment with application identity, a bound Realm and a registered sign-in application. Replace `reader-demo` in the client examples with the name of your Space.
 
 Folio uses public service access and checks the application session for reader data. Only deploy it if the owner has authorized public access and activation. First [check the account and Space, set `REGION` and `SPACE_ID` and prepare private receipt storage](development.md#first-cloud). The following commands run from the kit root. If creation fails, stop and inspect the existing target before any deployment.
 
@@ -28,6 +30,8 @@ Sign in to the console with Google. Open **App identity** in your Space, create 
 <a id="registration-invitations"></a>
 
 ### Registration invitations
+
+Examples · Register an invited reader (`examples/folio/README.md#ex-id-05`)
 
 Before sign-in, call `client.auth("applications")` and read `registration_mode`. Under `invite_only`, show an optional code field for new readers. Existing readers can sign in under all three policies, including `closed`. A Realm owner can change the policy while a reader is signing in. Only a successful new registration under `invite_only` consumes a use.
 
@@ -144,6 +148,8 @@ For direct clients, POST the action in the JSON body to `/applications/{space}/a
 <a id="workspace-receipts"></a>
 
 #### Confirm a Workspace write
+
+Examples · Invite a member and verify ownership transfer (`examples/team-docs/README.md#ex-id-08`)
 
 A successful application Workspace write carries the server's `operation_id` and `phase: "done"`. The SDK checks the supplied ID, target Workspace, version and the fields specific to the action. A new Workspace starts at version 1, with an active owner, no transfer and the requested profile. A complete Workspace includes the owner UUID, role, timestamps and transfer state. The SDK checks the requested member, invitation or transfer ID on the corresponding changes. A write with `expected_version` must return that version plus one. An invitation also needs the one-time secret and invitation metadata. A deleted Workspace must have `status: "deleted"`. Application account closure confirms the account ID.
 

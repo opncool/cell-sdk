@@ -2,7 +2,7 @@
 name: cell
 description: >-
   Build, test, describe and package Rust WebAssembly services with Cell. Use this skill to
-  try cell.cool, call a Cell over HTTP or MCP, add sign-in or storage, and manage an
+  try cell.cool, call a Cell over HTTP or MCP, add sign-in, storage or local PostgreSQL, and manage an
   authorized Cell Cloud deployment with the CLI or management API.
 ---
 
@@ -11,6 +11,8 @@ description: >-
 A Cell exposes one HTTP handler. OpenAPI describes it to clients and supplies the MCP tools. A Space groups deployments, configuration and persistent data. Start with the user's goal and the project's existing files.
 
 ## Work locally
+
+To find runnable examples, open `examples/README.md` in the matching development kit. Paths beginning with `examples/` in these references are relative to that kit. Use the listed local fixtures for offline tests. Cloud commands require approval for the exact account, region, resource and action.
 
 For [a first Cell](references/development.md#first-cell), check `cell --version` against the SDK. See [setup and example projects](references/setup.md#platforms) for the supported platforms and [`--sdk-path`](references/setup.md#standalone-project) for a local SDK. In a new directory, `cell init my-cell` creates a private starter. In an existing project, inspect `cell.json`, `Cargo.toml`, `src/` and `_cell/` before editing.
 
@@ -38,9 +40,11 @@ Package with `cell pack`. Inspect `mcp_unsupported` and retain the artifact and 
 | --- | --- |
 | Configure strings, secrets, limits or sharing | [Project settings](references/configuration.md#environment) and [safe instance sharing](references/configuration.md#shared-safe). Keep credentials and request state out of globals. Verify concurrent identities before declaring `shared_safe`. |
 | Forward downloads or make outbound calls | [Runtime and streaming](references/runtime.md#stream-response) |
+| Inspect or transform a server-sent event stream | [Observe](references/runtime.md#sse-observer) or [transform](references/runtime.md#sse-transform) a response. Try `cell replay-sse` with synthetic input before using live data. |
 | Add web or Mini Program sign-in, registration or teams | [Application identity](references/identity.md#application-identity) and [Workspace writes](references/identity.md#workspace-receipts) |
 | Isolate user or team data | [Space, User and Workspace scopes](references/storage.md#user-storage). Test the same key under different identities. |
 | Exercise the SDK and CLI against local data | [Checkout](references/checkout.md#resources-live) |
+| Use an existing PostgreSQL database | [Local setup and parameter binding](references/postgres.md#external-postgres). Pass a key, keep credentials private and reconcile uncertain writes before retrying. Hosted access is off by default. Confirm the target Space is enabled before deployment. |
 | Choose KV, Tables, Documents or Files | [Data models](references/data-models.md#resource-selection) and [pagination](references/api-and-mcp.md#pagination) |
 | Upload an attachment or show a private image | [Files and previews](references/data-models.md#file-access), [upload recovery](references/transactions.md#file-upload) and [Owner allowances](references/configuration.md#hosted-http-limits) |
 | Protect stock, edits or uploads | [Atomic changes and recovery](references/transactions.md#orders) |

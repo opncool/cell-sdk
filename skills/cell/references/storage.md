@@ -6,12 +6,16 @@
 
 Cell provides configuration, standard KV, capacity KV, Tables, Documents and Files. Use `cell_sdk` or the versioned WIT interface in a handler. Use `cell resource` or the Cell API for scripts, debugging and integration tests. Cell supplies the Space context and checks permissions. Read Variables and Secrets by key without duplicating names in `cell.json`. The same code works with local project data and a deployed Space.
 
-`v0.20.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](checkout.md#resources-live). The kit checks each Rust block against this SDK. Run the sample project to verify host operations.
+`v0.21.0` includes `cell_sdk::config`, `cell_sdk::resources`, asynchronous WIT and `cell resource`. Start with the [working example](checkout.md#resources-live). The kit checks each Rust block against this SDK. Run the sample project to verify host operations.
 
 <a id="user-storage"></a>
 <a id="workspace-storage"></a>
 
 ### Choose Space, User or Workspace for each resource
+
+Examples · Share a family shelf with role checks (`examples/folio/README.md#ex-id-02`) · Switch teams without mixing documents or quotas (`examples/team-docs/README.md#ex-id-07`)
+
+Examples · Keep shelves, notes and progress private (`examples/folio/README.md#ex-id-01`)
 
 Use **Space** for shared data and application-authorized queries across accounts, **User** for one application account’s private data and **Workspace** for a team. A single handler can use all three. A Space holds trusted application code and its resources. A Realm manages application accounts and Workspaces. Each isolated partition belongs to one Space and Realm.
 

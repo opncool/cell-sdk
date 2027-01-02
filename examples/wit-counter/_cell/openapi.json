@@ -1,0 +1,108 @@
+{
+  "openapi": "3.1.2",
+  "info": {
+    "title": "wit-counter",
+    "version": "0.1.0"
+  },
+  "servers": [
+    {
+      "url": ".."
+    }
+  ],
+  "security": [
+    {
+      "CellAccessSecret": []
+    }
+  ],
+  "paths": {
+    "/count": {
+      "get": {
+        "operationId": "read_count",
+        "summary": "Read the sample counter stored by the application in this Space.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "count"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Key missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "CellAccessSecret": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Cell-Access-Secret"
+      }
+    }
+  }
+}

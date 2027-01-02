@@ -21,7 +21,7 @@ HEADER = "<!-- Generated from docs/development.md by scripts/dev/sync-developer-
 TOPICS = (
     ("development", None), ("setup", "platforms"), ("http-and-mcp", "self-description"),
     ("configuration", "project-config"), ("cli", "commands"), ("identity", "application-identity"),
-    ("cloud", "cloud"), ("runtime", "runtime"), ("storage", "managed-resources"),
+    ("cloud", "cloud"), ("runtime", "runtime"), ("postgres", "external-postgres"), ("storage", "managed-resources"),
     ("checkout", "resources-live"), ("data-models", "resource-selection"),
     ("transactions", "resource-examples"), ("settings-and-evolution", "config-local-cloud-example"),
     ("resource-api", "resource-interfaces"), ("api-and-mcp", "management-api"),
@@ -74,6 +74,9 @@ def topics(source):
             target = owners[key]
             return f"]({'' if target == name else target}#{key})"
         section = re.sub(r"\]\(#([a-z0-9-]+)\)", link, section)
+        # A separately installed skill has no sibling kit. Keep exact kit-relative
+        # paths as instructions without creating broken local Markdown links.
+        section = re.sub(r"\[([^\]]+)\]\(\.\./(examples/[^)]+)\)", r"\1 (`\2`)", section)
         if name != "development.md":
             section = re.sub(r"^#{2,4} ", "# ", section, count=1, flags=re.M)
         rendered[name] = HEADER + section + "\n"
@@ -92,7 +95,7 @@ def topics(source):
 def check_rust(source):
     # Use the public example's locked dependencies in both repository layouts.
     sdk_root = ROOT / "platform" if (ROOT / "platform/Cargo.toml").is_file() else ROOT
-    checkout = sdk_root / "examples/checkout"
+    checkout = ROOT / "examples/checkout"
     examples = list(re.finditer(r"^```rust\n(.*?)^```$", source, re.M | re.S))
     if not examples:
         raise ValueError("no Rust examples found")
@@ -104,8 +107,9 @@ def check_rust(source):
         (root / "src/lib.rs").write_text("", encoding="utf-8")
         shutil.copyfile(checkout / "Cargo.lock", root / "Cargo.lock")
         manifest = (checkout / "Cargo.toml").read_text(encoding="utf-8")
-        path = os.path.relpath(sdk_root / "crates/cell-sdk", root)
-        manifest = manifest.replace('"../../crates/cell-sdk"', json.dumps(path)) + "\n[workspace]\n"
+        sdk = sdk_root / "crates/cell-sdk"
+        manifest = manifest.replace(json.dumps(os.path.relpath(sdk, checkout).replace(os.sep, "/")),
+                                    json.dumps(os.path.relpath(sdk, root))) + "\n[workspace]\n"
         for match in examples:
             name = f"line_{source.count(chr(10), 0, match.start()) + 1}"
             (root / f"{name}.rs").write_text("#![allow(dead_code)]\n" + match[1], encoding="utf-8")

@@ -1,6 +1,6 @@
 [package]
 name = "cell-sdk"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Thin Rust WASI HTTP guest SDK for the Cell platform"
@@ -11,6 +11,10 @@ default = ["json", "p3"]
 json = ["dep:serde", "dep:serde_json"]
 p3 = ["dep:futures", "dep:wasip3", "dep:wit-bindgen"]
 p2 = ["dep:wasip2"]
+# HTTP and core Wasm run in distinct modules.
+sse = ["p3"]
+sse-transform = ["p3"]
+sse-callback = []
 
 [dependencies]
 futures = { version = "0.3", default-features = false, features = ["alloc", "async-await"], optional = true }

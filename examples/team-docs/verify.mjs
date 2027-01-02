@@ -119,6 +119,22 @@ try {
   const denied = error => [401, 403].includes(error.status)
   await assert.rejects(teamDocs(b, other.workspace_id, cell).read(), denied)
 
+  // A withdrawn invitation cannot admit a member. Removing a member preserves the document.
+  const south = other.workspace_id
+  const unused = await a.workspaces.invite(south, { role: "viewer", expected_version: other.version })
+  const revoked = await a.workspaces.revokeInvite(south, unused.invite.id, { expected_version: unused.version })
+  await assert.rejects(b.workspaces.accept(unused.secret), error => [403, 409].includes(error.status))
+  const history = (await a.workspaces.inviteHistory(south)).items
+  assert.equal(history[0].status, "revoked")
+  assert.ok(!JSON.stringify(history).includes(unused.secret))
+  const fresh = await a.workspaces.invite(south, { role: "viewer", expected_version: revoked.version })
+  const guest = await b.workspaces.accept(fresh.secret)
+  const visiting = teamDocs(b, south, cell)
+  assert.equal((await visiting.read()).text, "Internal draft")
+  await a.workspaces.remove(south, bob, { expected_version: guest.workspace.version })
+  await assert.rejects(visiting.read(), denied)
+  assert.equal((await separate.read()).text, "Internal draft")
+
   const before = await a.workspaces.get(id)
   const changed = await a.workspaces.changeRole(id, bob, "viewer", { expected_version: before.version })
   assert.equal(changed.workspace_id, id)
@@ -139,7 +155,12 @@ try {
   }
   await a.workspaces.changeRole(id, bob, "editor", { expected_version: changed.version })
   const latest = await a.workspaces.get(id)
-  const offered = await a.workspaces.transfer(id, bob, { expected_version: latest.version })
+  const proposal = await a.workspaces.transfer(id, bob, { expected_version: latest.version })
+  const cancelled = await a.workspaces.cancelTransfer(id, proposal.transfer.id, { expected_version: proposal.version })
+  await assert.rejects(b.workspaces.acceptTransfer(id, proposal.transfer.id, {
+    expected_version: cancelled.version,
+  }), { status: 403 })
+  const offered = await a.workspaces.transfer(id, bob, { expected_version: cancelled.version })
   const accepted = await b.workspaces.acceptTransfer(id, offered.transfer.id, { expected_version: offered.version })
   assert.equal(accepted.owner_account_id, bob)
   const former = await a.workspaces.get(id)

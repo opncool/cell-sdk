@@ -1,0 +1,10 @@
+: keep-alive
+
+data: {"increment":2}
+
+event: usage
+data: {"usage":{"input_tokens":3,
+data: "output_tokens":4,"total_tokens":7}}
+
+data: [DONE]
+

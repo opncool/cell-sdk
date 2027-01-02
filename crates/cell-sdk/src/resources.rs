@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 use std::fmt;
 
 #[cfg(target_arch = "wasm32")]
-mod bindings {
-    wit_bindgen::generate!({world:"application",path:"wit"});
-}
+use crate::bindings;
 #[cfg(target_arch = "wasm32")]
 pub use bindings::cell::platform::resources::Model;
 #[cfg(not(target_arch = "wasm32"))]

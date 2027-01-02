@@ -4,6 +4,8 @@
 
 # Development commands
 
+Examples · Call a private route and inspect request settings (`examples/hello/README.md#ex-dev-02`)
+
 Choose the commands you need. For a complete walkthrough, see [Build your first Cell](development.md#first-cell).
 
 ```sh
@@ -65,6 +67,8 @@ Set `CELL_ACCESS_SECRET` for authenticated remote `invoke` calls.
 
 ### Wait for a session and check the handler's status
 
+Examples · Reload a handler and recover from a bad edit (`examples/hello/README.md#ex-dev-05`)
+
 Check `cell invoke --help` for `--wait-ready-ms` and `--expect-status`. After an upgrade, restart `cell dev` with the new version to enable session liveness checks. From the kit root, run `cell dev --manifest-dir examples/hello --json`, then run the following command in a second terminal. The local session supplies the platform credentials. The `/status/401` handler deliberately returns 401.
 
 ```sh
@@ -99,7 +103,8 @@ Check the process exit code, then parse the appropriate stream. A JSON document 
 | --- | --- | --- |
 | Management and `resource` | A successful result is one JSON document. Some writes include `receipt`. | Exit 0 on success, 1 for an execution error. Read the final JSON error on stderr. |
 | `invoke` | A completed call prints one result, including failed status assertions. Check `ok`, `business_status`, `cell_error` and the body. | Exit 1 on a failed assertion or transport/protocol failure. A failure before a response can leave stdout empty. |
-| `dev` | JSON Lines with lifecycle events. Wait for `ready` and check reload outcomes. | Build diagnostics can precede a final error. Stopping a healthy session normally returns 0. |
+| `replay-sse` | A [local callback summary](runtime.md#sse-observer). Check observer `failure` even on exit 0. | Invalid inputs, incompatible modules and [transformation failures](runtime.md#sse-transform) return an error. |
+| `dev` | JSON Lines with lifecycle events and optional `sse_finished` observations. Wait for `ready` and check reload outcomes. | Build diagnostics can precede a final error. Stopping a healthy session normally returns 0. |
 | `init`, `pack`, `schema` | The project receipt, artifact receipt or schema. `schema --output` writes to a file. | Build diagnostics can precede a final error. |
 | `login`, `logout` | Account/session metadata or the local and remote logout results. | Login prints a private approval URL on stderr. Logout can clear local credentials but exit 1 when remote revocation is unconfirmed. |
 | Invalid options with `--json` | Empty. | Exit 2 with `INVALID_ARGUMENTS`. Use `--help` or `--version` for human-readable output. |

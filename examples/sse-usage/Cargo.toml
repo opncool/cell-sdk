@@ -1,0 +1,21 @@
+[workspace]
+exclude = ["observer"]
+
+[package]
+name = "sse-usage"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+cell-sdk = { path = "../../crates/cell-sdk", features = ["sse"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

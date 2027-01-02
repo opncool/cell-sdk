@@ -14,6 +14,8 @@ If the API returns `CELL_RESTRICTED`, open the Cell details in the console for t
 
 ### Sign in and select a Space
 
+Examples · Select a session, account, region and Space (`examples/cloud/README.md#ex-ops-01`)
+
 Run `cell login` and approve the request in your browser. The CLI gets its own session. You don't need to create a token, copy credentials or select scopes. If the browser doesn't open, run `cell login --no-browser` and follow the link. A canceled, expired or failed request leaves you signed out of that new session.
 
 ```sh
@@ -47,6 +49,8 @@ Local `init`, `dev`, `invoke`, `pack` and `schema` commands run without reading 
 
 ### Choose a cloud region (preview)
 
+Examples · Manage Space membership and invitations (`examples/cloud/README.md#ex-ops-02`)
+
 Run `cell regions` to check the directory for this endpoint. Confirm the region, Space UUID and runtime origin before any write. Stop if the directory or target is unavailable.
 
 In a signed-in shell, run these commands from any directory. Replace `alpha` with an accessible Space in the selected region.
@@ -74,6 +78,8 @@ An Owner can rename a Space under **Space Settings → General**. Preview the ne
 
 #### Delete or restore a Space
 
+Examples · Review suspension, recovery and account closure (`examples/cloud/README.md#ex-ops-11`)
+
 Review the impact under **Space Settings → General** or check the target with `cell space list` and `cell space get <SPACE_ID>`. Deletion stops new calls and writes across the entire Space for all members. Lifecycle commands require a stable ID. Check the current server state from the CLI or console.
 
 | Owner action | Command |
@@ -99,6 +105,8 @@ Review the account ID and consequences, then confirm in the console or run `cell
 <a id="deploy"></a>
 
 ### Deploy a local artifact
+
+Examples · Compare a private release with local package digests (`examples/cloud/README.md#ex-ops-04`) · Stage, activate or roll back a release (`examples/cloud/README.md#ex-ops-05`)
 
 For a first deployment, private storage of receipts and a live test, see [Your first Cell](development.md#first-cell). Before updating a service, run `cell cell get --space "$SPACE" my-cell` with your Cell name and verify the target, access mode and active version.
 
@@ -136,6 +144,8 @@ Supply `API_KEY` through your process's secret source. Omit `--cell` for a share
 
 ### Connect a custom subdomain
 
+Examples · Change visibility, CORS, variables or credentials (`examples/cloud/README.md#ex-ops-06`) · Check a custom domain or rename a Space (`examples/cloud/README.md#ex-ops-10`)
+
 A Space owner can add one HTTPS alias under **Space Settings → General**. Use a dedicated subdomain such as `apps.example.com`. It serves every current and future Cell in the Space at its existing path. For example, `/notes/42` and `/notes/_cell/mcp` work on both hosts. The default address stays available.
 
 1. Enter the subdomain. Copy the generated CNAME target into the DNS record for that name. Use DNS-only mode and keep the CNAME visible. Zone apexes, wildcards and flattened records are unsupported.
@@ -144,7 +154,7 @@ A Space owner can add one HTTPS alias under **Space Settings → General**. Use 
 
 Keep the CNAME for automatic renewal. Renaming the Space preserves the alias. To disconnect, remove the binding, wait until removal finishes, then delete the DNS record. Rebinding requires a new target.
 
-With Cell CLI v0.20.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
+With Cell CLI v0.21.0, use the same Space ID for each step. After binding, add the returned CNAME before requesting a check. Repeat `get` until the status is `active`.
 
 ```sh
 cell space domain bind apps.example.com --space "$SPACE_ID"

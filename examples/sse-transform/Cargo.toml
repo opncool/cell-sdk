@@ -1,0 +1,21 @@
+[workspace]
+exclude = ["transform"]
+
+[package]
+name = "sse-transform"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+cell-sdk = { path = "../../crates/cell-sdk", features = ["sse-transform"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

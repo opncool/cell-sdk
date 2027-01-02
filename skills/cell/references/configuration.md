@@ -4,6 +4,8 @@
 
 # Project configuration
 
+Examples · Check the configuration schema and package contents (`examples/hello/README.md#ex-dev-06`)
+
 Configure a project in `cell.json` next to `Cargo.toml`. This file is optional. An empty object `{}` selects all defaults. Check `schema/cell.schema.json` in the kit or run `cell schema` for the full JSON Schema.
 
 Read managed [Variables and Secrets](data-models.md#config-by-key) by key. You can use them without repeating their names in the project. Use `env` for non-sensitive defaults and validate required inputs in the handler.
@@ -83,6 +85,8 @@ For batch processing, measure the serialized request including escaping and enco
 
 ### Safe instance sharing
 
+Examples · Keep concurrent calls isolated in shared execution (`examples/fanout/README.md#ex-net-04`)
+
 `cell init` generates a stateless asynchronous WASI 0.3 (P3) handler and sets `shared_safe` to `true`.
 
 ```json
@@ -104,6 +108,8 @@ Child tasks can continue after a client disconnects or receives a response. The 
 <a id="hosted-http-limits"></a>
 
 ### Hosted HTTP limits
+
+Examples · Check transfer budgets and usage (`examples/fanout/README.md#ex-net-05`)
 
 The Space Owner's plan applies even when an Editor deploys the Cell. The following allowances apply where the hosting environment has enabled metering and higher limits. Check `clamped_overrides` in the deployment result for any reductions.
 

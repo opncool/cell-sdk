@@ -4,6 +4,8 @@
 
 # Describe a Cell for callers
 
+Examples · Verify a caller skill and its discovery digest (`examples/hello/README.md#ex-dev-04`)
+
 Each Cell ships its own interface description. Your code stays in an ordinary HTTP handler. The runtime handles discovery and MCP, so you don't need a routing DSL or a separate MCP service. Have your coding agent maintain these files alongside the handler.
 
 ```text
@@ -80,6 +82,8 @@ The initial mapping supports path, query, and header parameters plus JSON and te
 <a id="mcp-transport"></a>
 
 ### MCP protocol and clients
+
+Examples · Compare HTTP and MCP and distinguish business errors (`examples/hello/README.md#ex-dev-03`)
 
 The endpoint uses [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http). Each request is a separate POST with a JSON response. There is no MCP session across requests. Cell supports [protocol version `2026-07-28`](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) and the `2025-11-25` initialization flow.
 

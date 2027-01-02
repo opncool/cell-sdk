@@ -1,0 +1,6 @@
+{
+  "name": "sse-usage",
+  "auth": "private",
+  "shared_safe": true,
+  "env": { "SSE_SOURCE": "" }
+}

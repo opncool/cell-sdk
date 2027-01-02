@@ -9,6 +9,34 @@ use std::fmt;
 
 use crate::{Headers, Method};
 
+#[cfg(all(feature = "sse", feature = "sse-transform", target_arch = "wasm32"))]
+compile_error!("select either sse or sse-transform for a single HTTP component");
+
+#[cfg(all(
+    any(feature = "sse", feature = "sse-transform"),
+    target_arch = "wasm32"
+))]
+mod sse {
+    #[cfg(feature = "sse")]
+    wit_bindgen::generate!({
+        inline: "package cell:sse@1.0.0;
+          interface observer { claim: func(handle: u64) -> bool; }
+          world relay { import observer; }",
+        world: "relay"
+    });
+    #[cfg(feature = "sse-transform")]
+    wit_bindgen::generate!({
+        inline: "package cell:sse@1.0.0;
+          interface transform { claim: func(handle: u64) -> bool; }
+          world edit { import transform; }",
+        world: "edit"
+    });
+    #[cfg(feature = "sse")]
+    pub(super) use cell::sse::observer::claim;
+    #[cfg(feature = "sse-transform")]
+    pub(super) use cell::sse::transform::claim;
+}
+
 /// Outbound HTTP request built by guest business code.
 #[derive(Debug, Clone)]
 pub struct OutboundRequest {
@@ -255,6 +283,11 @@ pub struct StreamResponse {
     headers: Headers,
     #[cfg(target_arch = "wasm32")]
     upstream: wasip3::http::types::Response,
+    #[cfg(all(
+        any(feature = "sse", feature = "sse-transform"),
+        target_arch = "wasm32"
+    ))]
+    callback_handle: Option<u64>,
 }
 
 #[cfg(feature = "p3")]
@@ -269,6 +302,46 @@ impl StreamResponse {
 
     pub fn headers(&self) -> &Headers {
         &self.headers
+    }
+
+    /// Forward an unread, uncompressed HTTP 200 event stream and enable the
+    /// release's observer. The original Content-Type is always forwarded.
+    /// Use `forward` to relay a provider error or a response of another type.
+    #[cfg(feature = "sse")]
+    pub fn observe_sse(self, names: &[&str]) -> Result<crate::Response, HttpError> {
+        self.callback(names)
+    }
+
+    /// Forward only blocks approved by the bound transformer.
+    /// An invalid decision or exhausted budget terminates the response.
+    #[cfg(feature = "sse-transform")]
+    pub fn transform_sse(self, names: &[&str]) -> Result<crate::Response, HttpError> {
+        self.callback(names)
+    }
+
+    #[cfg(any(feature = "sse", feature = "sse-transform"))]
+    fn callback(self, names: &[&str]) -> Result<crate::Response, HttpError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Some(handle) = self.callback_handle else {
+                return Err(HttpError::InvalidRequest(
+                    "expected an eligible native SSE response".into(),
+                ));
+            };
+            if !sse::claim(handle) {
+                return Err(HttpError::InvalidRequest(
+                    "SSE callback handle is no longer available".into(),
+                ));
+            }
+            let mut forwarded = names.to_vec();
+            forwarded.push("content-type");
+            Ok(self.forward(&forwarded))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = names;
+            Err(HttpError::UnsupportedTarget)
+        }
     }
 
     /// Forward the status and body with just the named upstream headers.
@@ -287,16 +360,29 @@ impl StreamResponse {
     }
 }
 
+// This header belongs to the host handoff protocol, never the application.
+#[cfg(all(feature = "p3", any(test, target_arch = "wasm32")))]
+fn upstream_headers(entries: Vec<(String, Vec<u8>)>) -> (Headers, Option<u64>) {
+    const HANDLE: &str = "x-cell-sse-handle";
+    let mut headers = Headers::from_entries(entries);
+    let handle = headers.get(HANDLE).and_then(|s| s.parse().ok());
+    headers.remove(HANDLE);
+    (headers, handle)
+}
+
 /// Wait for the upstream headers without collecting the response body.
 #[cfg(feature = "p3")]
 pub async fn send_stream(request: OutboundRequest) -> Result<StreamResponse, HttpError> {
     #[cfg(target_arch = "wasm32")]
     {
         let upstream = wasi_p3_client::send_raw(request).await?;
+        let (headers, _handle) = upstream_headers(upstream.get_headers().copy_all());
         Ok(StreamResponse {
             status: upstream.get_status_code(),
-            headers: Headers::from_entries(upstream.get_headers().copy_all()),
+            headers,
             upstream,
+            #[cfg(any(feature = "sse", feature = "sse-transform"))]
+            callback_handle: _handle,
         })
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -338,7 +424,7 @@ mod wasi_p3_client {
     use wasip3::{wit_bindgen, wit_future, wit_stream};
 
     use super::{HttpError, OutboundRequest, OutboundResponse, ParsedScheme, parse_http_url};
-    use crate::{Headers, Method};
+    use crate::Method;
 
     pub(super) async fn send_raw(req: OutboundRequest) -> Result<WasiResponse, HttpError> {
         let parsed = parse_http_url(&req.url)?;
@@ -408,7 +494,7 @@ mod wasi_p3_client {
     pub(super) async fn send_impl(req: OutboundRequest) -> Result<OutboundResponse, HttpError> {
         let resp = send_raw(req).await?;
         let status = resp.get_status_code();
-        let headers = Headers::from_entries(resp.get_headers().copy_all());
+        let (headers, _) = super::upstream_headers(resp.get_headers().copy_all());
 
         let (res_tx, res_rx) = wit_future::new(|| Ok(()));
         let (body_stream, resp_trailers_rx) = WasiResponse::consume_body(resp, res_rx);
@@ -807,6 +893,21 @@ mod tests {
             parse_http_url("http:///no-host"),
             Err(HttpError::InvalidUrl(_))
         ));
+    }
+
+    #[cfg(feature = "p3")]
+    #[test]
+    fn upstream_handle_is_never_a_public_response_header() {
+        for (value, expected) in [("42", Some(42)), ("invalid", None)] {
+            let (headers, handle) = super::upstream_headers(vec![
+                ("X-Cell-SSE-Handle".into(), value.as_bytes().to_vec()),
+                ("x-cell-sse-handle".into(), b"43".to_vec()),
+                ("x-tag".into(), b"keep".to_vec()),
+            ]);
+            assert_eq!(handle, expected);
+            assert!(headers.get("x-cell-sse-handle").is_none());
+            assert_eq!(headers.get("x-tag"), Some("keep"));
+        }
     }
 
     #[cfg(all(feature = "p3", not(target_arch = "wasm32")))]

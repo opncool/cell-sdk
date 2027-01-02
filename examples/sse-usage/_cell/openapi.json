@@ -1,0 +1,113 @@
+{
+  "openapi": "3.1.2",
+  "info": {
+    "title": "Synthetic SSE usage",
+    "version": "0.1.0",
+    "description": "Observe a configured synthetic feed over direct HTTP."
+  },
+  "servers": [
+    {
+      "url": ".."
+    }
+  ],
+  "security": [
+    {
+      "CellAccessSecret": []
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "sse_health",
+        "summary": "Check readiness without a provider",
+        "responses": {
+          "200": {
+            "description": "Cell is ready.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/observe": {
+      "get": {
+        "operationId": "observe_feed",
+        "x-cell-mcp": false,
+        "summary": "Inspect synthetic usage while forwarding an HTTP event stream",
+        "parameters": [
+          {
+            "name": "fixture",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9-]{1,64}$",
+              "default": "sample"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original synthetic event bytes.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Upstream status, invalid fixture, missing source or unavailable feed."
+          }
+        }
+      }
+    },
+    "/forward": {
+      "get": {
+        "operationId": "forward_feed",
+        "x-cell-mcp": false,
+        "summary": "Forward a synthetic stream without observation",
+        "parameters": [
+          {
+            "name": "fixture",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9-]{1,64}$",
+              "default": "sample"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original synthetic event bytes.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Upstream status, invalid fixture, missing source or unavailable feed."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "CellAccessSecret": {
+        "type": "apiKey",
+        "name": "X-Cell-Access-Secret",
+        "in": "header"
+      }
+    }
+  }
+}

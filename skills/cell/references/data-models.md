@@ -4,6 +4,8 @@
 
 # Choose a resource
 
+Examples · Count views and reserve an expiring offer (`examples/checkout/README.md#ex-data-02`)
+
 | Resource | Purpose | Examples | Key behavior |
 | --- | --- | --- | --- |
 | Variables | Change settings independently of releases | Feature flags, upstream URLs, thresholds | Each request sees a complete snapshot. Best for infrequent changes. |
@@ -19,6 +21,8 @@ Use capacity KV for large JSON that you read and write as a whole. Use Documents
 <a id="config-by-key"></a>
 
 ### Read Variables and Secrets by key
+
+Examples · Resolve Variables, Secrets and empty overrides (`examples/checkout/README.md#ex-data-01`)
 
 Configuration suits settings read by many requests and changed infrequently by administrators or authorized tools. Both Variables and Secrets store strings. The host injects a complete snapshot into the Cell's isolated WASI environment. The SDK's `config` module reads standard environment variables. Once you configure a key for a Space or Cell, you can use it without repeating its name or classification in `cell.json`.
 
@@ -176,6 +180,8 @@ An upsert returns `matched_key: null` on insertion. When it updates an existing 
 
 #### Query customers through orders and orders through line items
 
+Examples · Join tables and compare two pagination modes (`examples/checkout/README.md#ex-data-04`)
+
 Run `POST /orders/seed` from [the checkout example](checkout.md#resources-live) to create a customer, order and three lines. The `recent` index uses equality on shop, customer and status followed by a range on the creation timestamp. The detail query follows two references without doing a separate lookup per line. Use the alias for the joined field in both filters and projections.
 
 ```rust
@@ -230,6 +236,8 @@ List documents in ID order with `list`. Use `pos.order_by` with `["id.asc"]` or 
 <a id="file-access"></a>
 
 ### Files
+
+Examples · Read and replace a file conditionally (`examples/checkout/README.md#ex-data-07`)
 
 Use Files for small attachments and images. A path such as `invoices/order-42.pdf` is relative and at most 1,024 UTF-8 bytes. Use nonempty segments. Avoid backslashes, control characters, `.` and `..` segments. A prefix conveys no permission. Verify the current user and the user's right to access the record before returning a body or issuing a PUT.
 

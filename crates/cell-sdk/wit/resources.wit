@@ -34,6 +34,18 @@ interface resources {
     call: async func(target: model, action: string, json: string) -> reply;
 }
 
+/// Access an application-owned PostgreSQL database.
+interface postgres {
+    record failure { name: string, message: string, request-id: string }
+    /// Resolve a configuration key for this invocation. No socket is opened here.
+    connect: func(key: string) -> result<u64, failure>;
+    /// Bind the JSON array to a single statement. The result is a JSON array
+    /// of row objects or, with execute set, a JSON integer affected-row count.
+    /// A missing or undecodable result does not prove a write rolled back.
+    run: async func(handle: u64, sql: string, params: string, execute: bool) -> result<string, failure>;
+}
+
 world application {
     import resources;
+    import postgres;
 }

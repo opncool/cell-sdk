@@ -1,0 +1,80 @@
+{
+  "openapi": "3.1.2",
+  "info": {
+    "title": "Synthetic SSE transformation",
+    "version": "0.1.0",
+    "description": "Stream selected synthetic counts over HTTP."
+  },
+  "servers": [
+    {
+      "url": ".."
+    }
+  ],
+  "security": [
+    {
+      "CellAccessSecret": []
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "sse_health",
+        "summary": "Check readiness without a provider",
+        "responses": {
+          "200": {
+            "description": "Cell is ready.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/transform": {
+      "get": {
+        "operationId": "transform_feed",
+        "x-cell-mcp": false,
+        "summary": "Stream normalized usage events from the test feed",
+        "parameters": [
+          {
+            "name": "fixture",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9-]{1,64}$",
+              "default": "sample"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved counts and an optional final marker. A stream error indicates incomplete delivery.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid fixture, missing source or unsuitable feed."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "CellAccessSecret": {
+        "type": "apiKey",
+        "name": "X-Cell-Access-Secret",
+        "in": "header"
+      }
+    }
+  }
+}

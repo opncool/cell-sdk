@@ -4,6 +4,8 @@
 
 # Cell management API and platform MCP
 
+Examples · Inspect scoped cloud storage (`examples/cloud/README.md#ex-ops-09`)
+
 The public management API defaults to `https://api.cell.cool`. Select a trusted endpoint with `--api-url` or `CELL_API_URL` before login. The browser uses the account cookie with Origin and CSRF verification for writes. CLI sessions use a Bearer credential over HTTPS. Keep credentials in the transport. A runtime access secret and an application user's session cannot authorize platform management.
 
 Every response includes `x-request-id` for correlation. The [CLI](cli.md#cli-json) exposes it as `request_id` in structured errors and write receipts.
@@ -29,6 +31,8 @@ For `/applications/{space}/auth/*`, keep the region through discovery, login, ca
 <a id="operation-receipts"></a>
 
 ### Verify a management write
+
+Examples · Publish privately and recover a missing receipt (`examples/cloud/README.md#ex-ops-03`)
 
 An HTTP request ID identifies one attempt. An operation ID identifies work that may continue after a disconnect. Save the endpoint, account, region, Space UUID, intended change and available IDs privately. A read or a request rejected before admission can have no operation ID.
 
@@ -117,6 +121,8 @@ Account closure requires verification in the last ten minutes. On `REAUTHENTICAT
 
 ### Follow the right pagination contract
 
+Examples · Correlate logs, quota and audit events (`examples/cloud/README.md#ex-ops-07`)
+
 All page indexes start at zero. Keep the same identity, region, filters and ordering between pages. Insertions and deletions can change later pages.
 
 | List | Input | Continue or stop |
@@ -141,6 +147,8 @@ For a counted query, send `{"name":"inventory","pos":{"page_index":0,"page_size"
 <a id="platform-mcp"></a>
 
 ### Platform MCP
+
+Examples · Compare a management API page with platform MCP (`examples/cloud/README.md#ex-ops-08`)
 
 Send a JSON-RPC 2.0 POST to `https://api.cell.cool/mcp` using the authorized platform session and selected region. Follow [the same MCP transport rules](http-and-mcp.md#mcp-transport) as a Cell's business endpoint. Platform calls require management authorization even for discovery. For protocol `2026-07-28` use `server/discover` and `tools/list`. The service reports `cell` and the API package version. The `2025-11-25` initialization flow returns those fields in `result.serverInfo`.
 

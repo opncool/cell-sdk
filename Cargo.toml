@@ -5,9 +5,14 @@ members = [
 ]
 exclude = [
     "examples/hello",
+    "examples/portable",
+    "examples/wit-counter",
     "examples/fanout",
+    "examples/sse-usage",
+    "examples/sse-transform",
     "examples/city-guide",
     "examples/checkout",
+    "examples/postgres",
     "examples/folio",
     "examples/team-docs",
 ]

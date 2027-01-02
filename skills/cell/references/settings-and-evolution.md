@@ -151,6 +151,8 @@ Management tools distinguish leaving a setting unchanged, omitting it from an up
 
 ### 8. Evolve a table while older code still runs
 
+Examples · Plan, apply and recover a schema change (`examples/checkout/README.md#ex-data-09`)
+
 The `tasks` table has a `title` field. New code needs a `summary` field with the same meaning and an optional `priority`.
 
 ```text
@@ -195,7 +197,7 @@ A stale write returns a conflict with available version information. A Viewer wh
 
 ### Run the nine checkout scenarios
 
-The scenarios below use the `v0.20.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](checkout.md#resources-live) and `examples/checkout/src/` in that kit.
+The scenarios below use the `v0.21.0` source and a matching CLI. For exact calls, use the [SDK, commands and parameters](checkout.md#resources-live) and `examples/checkout/src/` in that kit.
 
 Start a [local session](checkout.md#resources-live) in a fresh copy of the example. Open another terminal in the same directory. Use dedicated test data because changes persist in the project. See `_cell/openapi.json` for the HTTP contract. You can deploy the same source to an isolated Space.
 
